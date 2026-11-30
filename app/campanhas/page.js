@@ -17,6 +17,9 @@ export default function CampanhasPage() {
           Visão geral
         </Link>
         <span className="aba ativa">Campanhas</span>
+        <Link className="aba" href="/assinaturas">
+          Assinaturas
+        </Link>
       </nav>
       <div className="topbar">
         <div className="title">
