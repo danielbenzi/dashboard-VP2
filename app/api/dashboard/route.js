@@ -2184,6 +2184,11 @@ async function handleProjecao(searchParams) {
     const media = (arr, campo) =>
       arr.length ? arr.reduce((a, x) => a + x[campo], 0) / arr.length : 0;
 
+    // Mês seguinte: mesmo ritmo diário, aplicado a todos os dias dele.
+    const [proxAno, proxNum] = m === 12 ? [y + 1, 1] : [y, m + 1];
+    const proxMes = `${proxAno}-${String(proxNum).padStart(2, "0")}`;
+    const proxDias = diasNoMes(`${proxMes}-01`);
+
     const cenario = (nome, base) => {
       const mRev = media(base, "revenue");
       const mSpend = media(base, "spend");
@@ -2205,7 +2210,37 @@ async function handleProjecao(searchParams) {
       const revenue = somaCompletos("revenue") + mRev * restantes;
       const spend = somaCompletos("spend") + mSpend * restantes;
       const fixo = CUSTO_FIXO_MENSAL; // mês fechado paga o mensal cheio
+
+      // O imposto do mês seguinte também é recalculado, na sequência do mês
+      // corrente projetado: se os dois estão no mesmo trimestre, o acumulado
+      // do adicional de IRPJ continua; se o trimestre vira, ele zera sozinho.
+      const diasProx = Array.from({ length: proxDias }, (_, i) => ({
+        date: `${proxMes}-${String(i + 1).padStart(2, "0")}`,
+        revenue: mRev,
+      }));
+      const impostoProx = calculaImpostos([...dias, ...diasProx], {})
+        .filter((c) => c.date.slice(0, 7) === proxMes)
+        .reduce((a, c) => a + c.imposto, 0);
+      const revProx = mRev * proxDias;
+      const spendProx = mSpend * proxDias;
+      const netProx = revProx - spendProx - impostoProx - fixo;
+      const proximo = {
+        nome,
+        diasNaBase: base.length,
+        mediaDiaria: { revenue: mRev, spend: mSpend },
+        revenue: revProx,
+        spend: spendProx,
+        takeRate: revProx - spendProx,
+        tax: impostoProx,
+        taxRate: revProx > 0 ? impostoProx / revProx : null,
+        fixedCost: fixo,
+        net: netProx,
+        margem: revProx > 0 ? netProx / revProx : null,
+        roas: spendProx > 0 ? revProx / spendProx : null,
+      };
+
       return {
+        proximo,
         nome,
         diasNaBase: base.length,
         mediaDiaria: { revenue: mRev, spend: mSpend },
@@ -2233,6 +2268,11 @@ async function handleProjecao(searchParams) {
       .reduce((a, c) => a + c.imposto, 0);
     const fixoReal = CUSTO_FIXO_MENSAL * (diaHoje / ultimoDia);
 
+    const cenarios = [
+      cenario("ritmo do mês", completos),
+      cenario("ritmo dos últimos 7 dias", completos.slice(-7)),
+    ];
+
     return NextResponse.json(
       {
         mes,
@@ -2256,10 +2296,12 @@ async function handleProjecao(searchParams) {
               : null,
           roas: realSpend > 0 ? realRevenue / realSpend : null,
         },
-        cenarios: [
-          cenario("ritmo do mês", completos),
-          cenario("ritmo dos últimos 7 dias", completos.slice(-7)),
-        ],
+        cenarios: cenarios.map(({ proximo, ...c }) => c),
+        proximoMes: {
+          mes: proxMes,
+          dias: proxDias,
+          cenarios: cenarios.map((c) => c.proximo),
+        },
       },
       { headers: { "Cache-Control": "no-store" } }
     );
