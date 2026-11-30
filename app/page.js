@@ -307,6 +307,60 @@ function ProjecaoSection() {
   }, []);
 
   const colunas = d ? [d.realizado, ...d.cenarios] : [];
+  // Mês seguinte: ao lado, o fechamento projetado do mês corrente como régua.
+  const nomeMes = (mes) =>
+    new Date(`${mes}-15T12:00:00Z`).toLocaleDateString("pt-BR", {
+      month: "long",
+      timeZone: "UTC",
+    });
+  const prox = d?.proximoMes;
+  const colunasProx = prox
+    ? [
+        { ...d.cenarios[0], nome: `${nomeMes(d.mes)} (fechamento projetado)`, diasNaBase: null },
+        ...prox.cenarios.map((c) => ({ ...c, nome: `${nomeMes(prox.mes)} · ${c.nome}` })),
+      ]
+    : [];
+  const tabela = (cols) => (
+    <div className="table-scroll">
+      <table className="day-table">
+        <thead>
+          <tr>
+            <th />
+            {cols.map((c) => (
+              <th key={c.nome} style={{ textAlign: "right" }}>
+                {c.nome}
+                {c.diasNaBase != null && (
+                  <div style={{ color: "var(--muted)", fontWeight: 400 }}>
+                    base: {c.diasNaBase} dia{c.diasNaBase === 1 ? "" : "s"} ·{" "}
+                    {fmtMoney(c.mediaDiaria.revenue)}/dia
+                  </div>
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map((l) => (
+            <tr key={l.rot}>
+              <td style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{l.rot}</td>
+              {cols.map((c) => (
+                <td
+                  key={c.nome}
+                  className={l.cls ? l.cls(c) : undefined}
+                  style={l.forte ? { fontWeight: 600 } : undefined}
+                >
+                  {l.get(c)}
+                  {l.sub?.(c) && (
+                    <span style={{ color: "var(--muted)", fontWeight: 400 }}> {l.sub(c)}</span>
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
   const linhas = [
     { rot: "Investimento", get: (c) => fmtMoney(c.spend), cls: () => "neg" },
     { rot: "Receita", get: (c) => fmtMoney(c.revenue) },
@@ -360,50 +414,27 @@ function ProjecaoSection() {
                 ` Nos cenários, ${d.custosFixos.map((c) => c.nome).join(" + ")} entram cheios (${fmtMoney(d.custoFixoMensal)}); no realizado, só a parte proporcional aos dias já corridos.`}
             </div>
           </div>
-          <div className="table-scroll">
-            <table className="day-table">
-              <thead>
-                <tr>
-                  <th />
-                  {colunas.map((c) => (
-                    <th key={c.nome} style={{ textAlign: "right" }}>
-                      {c.nome}
-                      {c.diasNaBase != null && (
-                        <div style={{ color: "var(--muted)", fontWeight: 400 }}>
-                          base: {c.diasNaBase} dia{c.diasNaBase === 1 ? "" : "s"} ·{" "}
-                          {fmtMoney(c.mediaDiaria.revenue)}/dia
-                        </div>
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {linhas.map((l) => (
-                  <tr key={l.rot}>
-                    <td style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>
-                      {l.rot}
-                    </td>
-                    {colunas.map((c) => (
-                      <td
-                        key={c.nome}
-                        className={l.cls ? l.cls(c) : undefined}
-                        style={l.forte ? { fontWeight: 600 } : undefined}
-                      >
-                        {l.get(c)}
-                        {l.sub?.(c) && (
-                          <span style={{ color: "var(--muted)", fontWeight: 400 }}>
-                            {" "}
-                            {l.sub(c)}
-                          </span>
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {tabela(colunas)}
+
+          {prox && (
+            <>
+              <div
+                className="legend"
+                style={{ display: "block", lineHeight: 1.5, marginTop: 20 }}
+              >
+                <strong style={{ color: "var(--text)" }}>
+                  E {nomeMes(prox.mes)}, se o ritmo de hoje se mantiver
+                </strong>
+                <div style={{ marginTop: 4 }}>
+                  As mesmas médias diárias de receita e investimento, aplicadas aos{" "}
+                  {prox.dias} dias de {nomeMes(prox.mes)}. É uma régua, não uma previsão:
+                  não considera feriados, sazonalidade nem mudança de verba. O imposto é
+                  recalculado na sequência do trimestre e os custos fixos entram cheios.
+                </div>
+              </div>
+              {tabela(colunasProx)}
+            </>
+          )}
         </div>
       )}
     </>
