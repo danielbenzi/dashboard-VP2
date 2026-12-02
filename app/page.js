@@ -233,6 +233,7 @@ export default function Page() {
 
       {data && (
         <>
+          <MetaSection />
           <Section brand={data.total} color="#c9d4e8" title="Total" />
           <ProjecaoSection />
           <ConversaoHojeSection />
@@ -285,6 +286,179 @@ function TaxBlock({ brand }) {
 // Fechamento projetado do mês corrente (?projecao=1).
 // Colunas = cenários, linhas = métricas: com 3 colunas isso lê melhor do que a
 // tabela normal, porque o que interessa é comparar o mesmo número entre elas.
+// A projeção alimenta duas seções (meta no topo, projeção mais abaixo): uma
+// busca só, compartilhada, em vez de duas chamadas iguais à rota.
+let projecaoEmCurso = null;
+const buscaProjecao = () => {
+  if (!projecaoEmCurso) {
+    projecaoEmCurso = fetch("/api/dashboard?projecao=1", { cache: "no-store" }).then((r) =>
+      r.json()
+    );
+    // falhou? a próxima montagem tenta de novo
+    projecaoEmCurso.catch(() => {
+      projecaoEmCurso = null;
+    });
+  }
+  return projecaoEmCurso;
+};
+
+// Alcance da meta do mês. A meta é o resultado do dia 1 repetido em todos os
+// dias do mês; aqui ela é comparada com o realizado e com o fechamento
+// projetado no ritmo atual.
+function MetaSection() {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let vivo = true;
+    buscaProjecao()
+      .then((j) => {
+        if (!vivo) return;
+        if (j.erro) setErr(j.erro);
+        else setD(j);
+      })
+      .catch((e) => vivo && setErr(e.message))
+      .finally(() => vivo && setLoading(false));
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  const titulo = (
+    <div className="section-title">
+      <span className="dot" style={{ background: "var(--green)" }} />
+      Alcance da meta do mês
+    </div>
+  );
+  if (loading) {
+    return (
+      <>
+        {titulo}
+        <div className="table-card loading">Carregando…</div>
+      </>
+    );
+  }
+  // Sem dia fechado (dia 1 do mês) ainda não existe meta: a seção avisa e sai.
+  if (err || !d?.meta) {
+    return (
+      <>
+        {titulo}
+        <div className="table-card" style={{ color: "var(--muted)", fontSize: 13 }}>
+          {err
+            ? `Meta indisponível: ${err}`
+            : "A meta do mês aparece quando o dia 1 fechar."}
+        </div>
+      </>
+    );
+  }
+
+  const meta = d.meta;
+  const real = d.realizado;
+  const proj = d.cenarios[0]; // fechamento no ritmo do mês
+  const esperado = (d.diasDecorridos - 1) / d.diasDoMes; // dias fechados ÷ dias do mês
+  const itens = [
+    { rot: "Receita", campo: "revenue" },
+    { rot: "Take rate", campo: "takeRate" },
+    { rot: "Lucro líquido", campo: "net" },
+  ];
+  const pct = (v) => (v == null || !Number.isFinite(v) ? "—" : fmtPct(v));
+  const cor = (ok) => (ok ? "var(--green)" : "var(--red)");
+
+  return (
+    <>
+      {titulo}
+      <div className="table-card">
+        <div className="legend" style={{ display: "block", lineHeight: 1.5 }}>
+          <strong style={{ color: "var(--text)" }}>
+            Meta = resultado do dia {fmtDate(meta.base)} repetido nos {d.diasDoMes} dias do mês
+          </strong>
+          <div style={{ marginTop: 4 }}>
+            {fmtMoney(meta.mediaDiaria.revenue)} de receita e{" "}
+            {fmtMoney(meta.mediaDiaria.spend)} de investimento por dia. A meta não se move
+            ao longo do mês. A barra mostra quanto dela já foi realizado; o traço marca onde
+            o mês deveria estar hoje ({d.diasDecorridos - 1} de {d.diasDoMes} dias fechados).
+            &quot;Fechamento projetado&quot; é o mês inteiro no ritmo médio dos dias fechados.
+          </div>
+        </div>
+
+        <div className="cards">
+          {itens.map(({ rot, campo }) => {
+            const alvo = meta[campo];
+            const feito = alvo > 0 ? real[campo] / alvo : null;
+            const fecha = alvo > 0 ? proj[campo] / alvo : null;
+            const largura = Math.max(0, Math.min(1, feito || 0)) * 100;
+            return (
+              <div className="card" key={campo}>
+                <div className="label">{rot}</div>
+                <div className="value">{pct(feito)}</div>
+                <div className="sub">
+                  {fmtMoney(real[campo])} de {fmtMoney(alvo)}
+                </div>
+                <div
+                  role="img"
+                  aria-label={`${rot}: ${pct(feito)} da meta realizado; esperado até hoje ${pct(esperado)}`}
+                  style={{
+                    position: "relative",
+                    height: 8,
+                    borderRadius: 4,
+                    background: "var(--panel-2)",
+                    margin: "10px 0 8px",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${largura}%`,
+                      height: "100%",
+                      borderRadius: 4,
+                      background: cor(feito != null && feito >= esperado),
+                    }}
+                  />
+                  <div
+                    title={`esperado até hoje: ${pct(esperado)}`}
+                    style={{
+                      position: "absolute",
+                      top: -3,
+                      left: `calc(${Math.min(100, esperado * 100)}% - 1px)`,
+                      width: 2,
+                      height: 14,
+                      background: "var(--text)",
+                    }}
+                  />
+                </div>
+                <div className="sub">
+                  Fechamento projetado: {fmtMoney(proj[campo])} ·{" "}
+                  <span style={{ color: cor(fecha != null && fecha >= 1) }}>
+                    {pct(fecha)} da meta
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          <div className="card">
+            <div className="label">ROAS</div>
+            <div
+              className="value"
+              style={{
+                color:
+                  real.roas != null && meta.roas != null
+                    ? cor(real.roas >= meta.roas)
+                    : undefined,
+              }}
+            >
+              {fmtRoas(real.roas)}
+            </div>
+            <div className="sub">meta {fmtRoas(meta.roas)} (ROAS do dia 1)</div>
+            <div className="sub" style={{ marginTop: 26 }}>
+              Fechamento projetado: {fmtRoas(proj.roas)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function ProjecaoSection() {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
@@ -292,8 +466,7 @@ function ProjecaoSection() {
 
   useEffect(() => {
     let vivo = true;
-    fetch("/api/dashboard?projecao=1", { cache: "no-store" })
-      .then((r) => r.json())
+    buscaProjecao()
       .then((j) => {
         if (!vivo) return;
         if (j.erro) setErr(j.erro);
