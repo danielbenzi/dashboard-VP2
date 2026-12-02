@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ConversaoHojeSection, ConversaoHistoricoSection } from "./components/ConversaoHoras";
 
@@ -355,7 +355,6 @@ function MetaSection() {
 
   const meta = d.meta;
   const real = d.realizado;
-  const proj = d.cenarios[0]; // fechamento no ritmo do mês
   const esperado = (d.diasDecorridos - 1) / d.diasDoMes; // dias fechados ÷ dias do mês
   const itens = [
     { rot: "Receita", campo: "revenue" },
@@ -378,7 +377,6 @@ function MetaSection() {
             {fmtMoney(meta.mediaDiaria.spend)} de investimento por dia. A meta não se move
             ao longo do mês. A barra mostra quanto dela já foi realizado; o traço marca onde
             o mês deveria estar hoje ({d.diasDecorridos - 1} de {d.diasDoMes} dias fechados).
-            &quot;Fechamento projetado&quot; é o mês inteiro no ritmo médio dos dias fechados.
           </div>
         </div>
 
@@ -386,7 +384,6 @@ function MetaSection() {
           {itens.map(({ rot, campo }) => {
             const alvo = meta[campo];
             const feito = alvo > 0 ? real[campo] / alvo : null;
-            const fecha = alvo > 0 ? proj[campo] / alvo : null;
             const largura = Math.max(0, Math.min(1, feito || 0)) * 100;
             return (
               <div className="card" key={campo}>
@@ -426,12 +423,6 @@ function MetaSection() {
                     }}
                   />
                 </div>
-                <div className="sub">
-                  Fechamento projetado: {fmtMoney(proj[campo])} ·{" "}
-                  <span style={{ color: cor(fecha != null && fecha >= 1) }}>
-                    {pct(fecha)} da meta
-                  </span>
-                </div>
               </div>
             );
           })}
@@ -449,10 +440,73 @@ function MetaSection() {
               {fmtRoas(real.roas)}
             </div>
             <div className="sub">meta {fmtRoas(meta.roas)} (ROAS do dia 1)</div>
-            <div className="sub" style={{ marginTop: 26 }}>
-              Fechamento projetado: {fmtRoas(proj.roas)}
-            </div>
           </div>
+        </div>
+
+        <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 18 }}>
+          <strong style={{ color: "var(--text)" }}>Onde o mês chega no ritmo atual</strong>
+          <div style={{ marginTop: 4 }}>
+            Os dias já fechados somados ao ritmo médio aplicado aos dias que faltam, em
+            dois cenários: a média de todos os dias fechados do mês e a média só dos
+            últimos 7.
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="day-table">
+            <thead>
+              <tr>
+                <th />
+                <th>Meta</th>
+                {d.cenarios.map((c) => (
+                  <th key={c.nome} colSpan={3} style={{ textAlign: "right" }}>
+                    {c.nome}
+                    <div style={{ color: "var(--muted)", fontWeight: 400 }}>
+                      base: {c.diasNaBase} dia{c.diasNaBase === 1 ? "" : "s"} ·{" "}
+                      {fmtMoney(c.mediaDiaria.revenue)}/dia
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {itens.map(({ rot, campo }) => (
+                <tr key={campo}>
+                  <td style={{ whiteSpace: "nowrap" }}>{rot}</td>
+                  <td>{fmtMoney(meta[campo])}</td>
+                  {d.cenarios.map((c) => {
+                    const alvo = meta[campo];
+                    const razao = alvo > 0 ? c[campo] / alvo : null;
+                    const dif = c[campo] - alvo;
+                    const bate = razao != null && razao >= 1;
+                    return (
+                      <Fragment key={c.nome}>
+                        <td style={{ fontWeight: 600 }}>{fmtMoney(c[campo])}</td>
+                        <td style={{ color: cor(bate) }}>{pct(razao)} da meta</td>
+                        <td style={{ color: cor(bate) }}>
+                          {dif >= 0 ? "+" : "−"}
+                          {fmtMoney(Math.abs(dif))}
+                        </td>
+                      </Fragment>
+                    );
+                  })}
+                </tr>
+              ))}
+              <tr>
+                <td>ROAS</td>
+                <td>{fmtRoas(meta.roas)}</td>
+                {d.cenarios.map((c) => {
+                  const bate = c.roas != null && meta.roas != null && c.roas >= meta.roas;
+                  return (
+                    <Fragment key={c.nome}>
+                      <td style={{ fontWeight: 600, color: cor(bate) }}>{fmtRoas(c.roas)}</td>
+                      <td />
+                      <td />
+                    </Fragment>
+                  );
+                })}
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </>
