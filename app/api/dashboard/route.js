@@ -2268,6 +2268,32 @@ async function handleProjecao(searchParams) {
       .reduce((a, c) => a + c.imposto, 0);
     const fixoReal = CUSTO_FIXO_MENSAL * (diaHoje / ultimoDia);
 
+    // META DO MÊS: o resultado do dia 1 repetido em todos os dias do mês. É
+    // fixa — não se move com o ritmo — e por isso serve de régua para o que
+    // foi realizado e para o fechamento projetado.
+    const dia1 = completos[0];
+    const diasMeta = Array.from({ length: ultimoDia }, (_, i) => ({
+      date: diaStr(i + 1),
+      revenue: dia1.revenue,
+    }));
+    const impostoMeta = calculaImpostos([...diasAnteriores, ...diasMeta], {})
+      .filter((c) => c.date >= primeiro && c.date <= fim)
+      .reduce((a, c) => a + c.imposto, 0);
+    const metaRev = dia1.revenue * ultimoDia;
+    const metaSpend = dia1.spend * ultimoDia;
+    const metaNet = metaRev - metaSpend - impostoMeta - CUSTO_FIXO_MENSAL;
+    const meta = {
+      base: dia1.date,
+      mediaDiaria: { revenue: dia1.revenue, spend: dia1.spend },
+      revenue: metaRev,
+      spend: metaSpend,
+      takeRate: metaRev - metaSpend,
+      tax: impostoMeta,
+      fixedCost: CUSTO_FIXO_MENSAL,
+      net: metaNet,
+      roas: metaSpend > 0 ? metaRev / metaSpend : null,
+    };
+
     const cenarios = [
       cenario("ritmo do mês", completos),
       cenario("ritmo dos últimos 7 dias", completos.slice(-7)),
@@ -2296,6 +2322,7 @@ async function handleProjecao(searchParams) {
               : null,
           roas: realSpend > 0 ? realRevenue / realSpend : null,
         },
+        meta,
         cenarios: cenarios.map(({ proximo, ...c }) => c),
         proximoMes: {
           mes: proxMes,
