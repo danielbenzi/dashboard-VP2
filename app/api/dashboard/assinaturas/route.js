@@ -243,6 +243,82 @@ export function montaAssinaturas(subs, produtos, de, ate) {
   };
 }
 
+// Mês a mês por plano, desde a primeira assinatura (no máximo `maxMeses`).
+// Não depende do período escolhido na tela: é a história inteira.
+//   novas       -> criadas naquele mês
+//   encerradas  -> que acabaram naquele mês
+//   ativas, mrr -> a foto no último instante do mês (no mês corrente, agora)
+export function montaMensal(subs, produtos, hojeISO, maxMeses = 12) {
+  const validas = subs.filter((s) => !NUNCA_VALEU.has(s.status));
+  if (!validas.length) return { meses: [], planos: [], total: [] };
+
+  const mesDe = (unix) => diaLocal(unix).slice(0, 7);
+  const primeiro = validas.reduce((a, s) => Math.min(a, s.created), Infinity);
+  const meses = [];
+  let [ano, mes] = hojeISO.slice(0, 7).split("-").map(Number);
+  const inicio = mesDe(primeiro);
+  while (meses.length < maxMeses) {
+    const chave = `${ano}-${String(mes).padStart(2, "0")}`;
+    if (chave < inicio) break;
+    meses.unshift(chave);
+    mes--;
+    if (mes === 0) {
+      mes = 12;
+      ano--;
+    }
+  }
+
+  // fim do mês em São Paulo; o mês corrente termina em "agora"
+  const agora = Math.floor(Date.now() / 1000);
+  const fimDoMes = (chave) => {
+    const [a, m] = chave.split("-").map(Number);
+    const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+    return Math.min(agora, fimDoDia(`${chave}-${String(ultimo).padStart(2, "0")}`));
+  };
+
+  const zero = () => ({ novas: 0, encerradas: 0, ativas: 0, mrr: 0 });
+  const porPlano = new Map();
+  const total = meses.map(zero);
+
+  for (const s of validas) {
+    const p = planoDe(s, produtos);
+    if (!porPlano.has(p.chave)) porPlano.set(p.chave, { ...p, meses: meses.map(zero) });
+    const linha = porPlano.get(p.chave).meses;
+    const mensal = mensalDaAssinatura(s);
+    const criada = mesDe(s.created);
+    const acabou = s.ended_at != null ? mesDe(s.ended_at) : null;
+
+    meses.forEach((chave, i) => {
+      const fim = fimDoMes(chave);
+      if (criada === chave) {
+        linha[i].novas++;
+        total[i].novas++;
+      }
+      if (acabou === chave) {
+        linha[i].encerradas++;
+        total[i].encerradas++;
+      }
+      if (s.created <= fim && (s.ended_at == null || s.ended_at > fim)) {
+        linha[i].ativas++;
+        linha[i].mrr += mensal;
+        total[i].ativas++;
+        total[i].mrr += mensal;
+      }
+    });
+  }
+
+  const arredonda = (lista) => lista.map((x) => ({ ...x, mrr: r2(x.mrr) }));
+  const planos = [...porPlano.values()]
+    .map((p) => ({ ...p, meses: arredonda(p.meses) }))
+    // o maior plano de hoje em cima
+    .sort((a, b) => {
+      const ua = a.meses[a.meses.length - 1];
+      const ub = b.meses[b.meses.length - 1];
+      return ub.mrr - ua.mrr || ub.ativas - ua.ativas;
+    });
+  return { meses, planos, total: arredonda(total) };
+}
+
 // Fatura de assinatura: o vínculo mudou de lugar entre versões da API.
 const assinaturaDaFatura = (f) =>
   f?.subscription || f?.parent?.subscription_details?.subscription || null;
@@ -334,6 +410,7 @@ export async function GET(request) {
     const produtos = new Map(prods.itens.map((p) => [p.id, p.name]));
     const bloco = montaAssinaturas(subs.itens, produtos, de, ate);
     const caixa = montaCaixa(fats.itens);
+    const mensal = montaMensal(subs.itens, produtos, hoje);
 
     if (bloco.planos.some((p) => p.aCancelar > 0)) {
       avisos.push(
@@ -350,6 +427,7 @@ export async function GET(request) {
         periodo: { de, ate },
         ...bloco,
         caixa,
+        mensal,
         totalNoStripe: subs.itens.length,
         avisos,
         geradoEm: new Date().toISOString(),
