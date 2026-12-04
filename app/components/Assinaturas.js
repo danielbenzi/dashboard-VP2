@@ -178,6 +178,87 @@ function Movimento({ serie }) {
   );
 }
 
+const METRICAS_MENSAIS = [
+  { chave: "ativas", rot: "Ativas no fim do mês", fmt: fmtNum },
+  { chave: "novas", rot: "Novas", fmt: fmtNum },
+  { chave: "encerradas", rot: "Encerradas", fmt: fmtNum },
+  { chave: "mrr", rot: "MRR", fmt: fmtMoney },
+];
+const fmtMes = (m) =>
+  new Date(`${m}-15T12:00:00Z`)
+    .toLocaleDateString("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" })
+    .replace(".", "");
+
+// Cada plano numa linha, cada mês numa coluna. Um botão troca o que a célula
+// mostra — quatro tabelas iguais lado a lado ninguém lê.
+function MesAMes({ mensal }) {
+  const [metrica, setMetrica] = useState("ativas");
+  if (!mensal?.meses?.length) return null;
+  const m = METRICAS_MENSAIS.find((x) => x.chave === metrica);
+  const ultimo = mensal.meses.length - 1;
+  const celula = (v, atual) => (
+    <td key={atual} style={v[metrica] ? undefined : { color: "var(--muted)" }}>
+      {v[metrica] ? m.fmt(v[metrica]) : "—"}
+    </td>
+  );
+  return (
+    <>
+      <div className="section-title">
+        <span className="dot" style={{ background: ROXO }} />
+        Planos mês a mês
+      </div>
+      <div className="table-card">
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          {METRICAS_MENSAIS.map((x) => (
+            <Botao key={x.chave} ativo={metrica === x.chave} onClick={() => setMetrica(x.chave)}>
+              {x.rot}
+            </Botao>
+          ))}
+        </div>
+        <div className="table-scroll">
+          <table className="day-table">
+            <thead>
+              <tr>
+                <th>Plano</th>
+                {mensal.meses.map((mes, i) => (
+                  <th key={mes}>
+                    {fmtMes(mes)}
+                    {i === ultimo ? " (até hoje)" : ""}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {mensal.planos.map((p) => (
+                <tr key={p.chave}>
+                  <td style={{ color: "var(--text)", whiteSpace: "nowrap" }}>
+                    {p.nome}
+                    <div style={{ color: "var(--muted)", fontSize: 11 }}>
+                      {fmtMoney(p.valor)} / {p.ciclo}
+                    </div>
+                  </td>
+                  {p.meses.map((v, i) => celula(v, mensal.meses[i]))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                {mensal.total.map((v, i) => celula(v, mensal.meses[i]))}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <div className="legend" style={{ display: "block", marginTop: 10, lineHeight: 1.5 }}>
+          Desde a primeira assinatura, sem depender do período escolhido acima. Ativas e MRR
+          são a foto do último dia de cada mês; no mês corrente, a de agora. Aqui &quot;ativa&quot;
+          é toda assinatura ainda não encerrada naquela data.
+        </div>
+      </div>
+    </>
+  );
+}
+
 function Conteudo() {
   // Ou um atalho (`dias`) ou um intervalo escolhido (`intervalo`), nunca os dois.
   const [dias, setDias] = useState(30);
@@ -453,6 +534,8 @@ function Conteudo() {
               Novas e encerradas são do período {periodo}; ativas e MRR são de agora.
             </div>
           </div>
+
+          <MesAMes mensal={d.mensal} />
 
           <div className="section-title">
             <span className="dot" style={{ background: ROXO }} />
