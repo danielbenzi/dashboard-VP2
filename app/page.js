@@ -370,9 +370,9 @@ function MetaSection() {
 
   const meta = d.meta;
   const real = d.realizado;
-  // Quanto da meta os dias fechados já deveriam ter entregue. Vem da rota com
-  // o peso de cada dia; sem ele, cai na proporção simples de dias.
-  const esperado = meta.fracaoEsperada ?? (d.diasDecorridos - 1) / d.diasDoMes;
+  // A meta é igual em todos os dias, então o esperado é a proporção de dias
+  // fechados.
+  const esperado = (d.diasDecorridos - 1) / d.diasDoMes;
   const fds = textoFimDeSemana(d.diaDaSemana);
   const feriados = (meta.feriados || []).filter((f) => f.diaUtil);
   const itens = [
@@ -389,28 +389,14 @@ function MetaSection() {
       <div className="table-card">
         <div className="legend" style={{ display: "block", lineHeight: 1.5 }}>
           <strong style={{ color: "var(--text)" }}>
-            Meta = ritmo do dia {fmtDate(meta.base)} levado para o mês inteiro, com o peso de
-            cada dia
+            Meta = resultado do dia {fmtDate(meta.base)} repetido nos {d.diasDoMes} dias do mês
           </strong>
           <div style={{ marginTop: 4 }}>
-            O dia {fmtDate(meta.base)} fez {fmtMoney((meta.dia1 || meta.mediaDiaria).revenue)} de
-            receita
-            {meta.diaUtilTipico && (
-              <>
-                , o que equivale a {fmtMoney(meta.diaUtilTipico.revenue)} num dia útil típico
-              </>
-            )}
-            . Cada dia do mês tem a sua meta: dia útil cheio, fim de semana e feriado menores
-            {fds ? ` (nas últimas 8 semanas, ${fds})` : ""}.{" "}
-            {feriados.length > 0
-              ? `Feriados em dia útil neste mês: ${feriados
-                  .map((f) => `${fmtDate(f.date)} ${f.nome}`)
-                  .join(", ")}. `
-              : "Não há feriado em dia útil neste mês. "}
-            A meta não se move ao longo do mês. A barra mostra quanto dela já foi realizado; o
-            traço marca onde o mês deveria estar com os {d.diasDecorridos - 1} dias fechados.
-            {meta.baseFraca &&
-              " Atenção: o dia 1 caiu em fim de semana ou feriado, então a régua nasce de um dia fraco e é menos confiável."}
+            {fmtMoney(meta.mediaDiaria.revenue)} de receita e{" "}
+            {fmtMoney(meta.mediaDiaria.spend)} de investimento por dia, igual em todos os dias:
+            a meta não desconta fim de semana nem feriado e não se move ao longo do mês. A
+            barra mostra quanto dela já foi realizado; o traço marca onde o mês deveria estar
+            hoje ({d.diasDecorridos - 1} de {d.diasDoMes} dias fechados).
           </div>
         </div>
 
@@ -473,7 +459,7 @@ function MetaSection() {
             >
               {fmtRoas(real.roas)}
             </div>
-            <div className="sub">meta {fmtRoas(meta.roas)} (ROAS da meta do mês)</div>
+            <div className="sub">meta {fmtRoas(meta.roas)} (ROAS do dia 1)</div>
           </div>
         </div>
 
@@ -484,8 +470,12 @@ function MetaSection() {
             o ritmo de todos os dias fechados do mês e o ritmo só dos últimos 7.{" "}
             {textoFimDeSemana(d.diaDaSemana) ? (
               <>
-                Cada dia que falta é projetado pelo <strong>dia da semana</strong> dele e
-                pelos feriados.
+                O que ainda vai ser vendido é projetado pelo <strong>dia da semana</strong> e
+                pelos feriados: nas últimas 8 semanas, {fds}.
+                {feriados.length > 0 &&
+                  ` Feriados em dia útil neste mês: ${feriados
+                    .map((f) => `${fmtDate(f.date)} ${f.nome}`)
+                    .join(", ")}.`}
               </>
             ) : (
               <>Ainda sem histórico para ajustar por dia da semana: vale a média simples.</>

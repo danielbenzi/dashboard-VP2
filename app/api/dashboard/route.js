@@ -2405,41 +2405,27 @@ async function handleProjecao(searchParams) {
       .reduce((a, c) => a + c.imposto, 0);
     const fixoReal = CUSTO_FIXO_MENSAL * (diaHoje / ultimoDia);
 
-    // META DO MÊS: o ritmo do dia 1 levado para o mês inteiro, respeitando o
-    // peso de cada dia. O dia 1 é convertido em "dia útil típico" (dividido
-    // pelo fator dele) e cada dia do mês recebe esse nível × o próprio fator —
-    // sábado, domingo e feriado têm meta menor. É fixa: não se move com o ritmo.
+    // META DO MÊS: o resultado do dia 1 repetido, igual, em todos os dias do
+    // mês. É a regra pedida: a meta NÃO desconta fim de semana nem feriado —
+    // quem entende esses dias é a projeção do que será vendido. É fixa: não se
+    // move com o ritmo.
     const dia1 = completos[0];
-    const nivelMetaRev = nivelDaBase([dia1], "revenue", sazRev);
-    const nivelMetaSpend = nivelDaBase([dia1], "spend", sazSpend);
-    const diasMeta = Array.from({ length: ultimoDia }, (_, i) => {
-      const date = diaStr(i + 1);
-      return {
-        date,
-        revenue: nivelMetaRev * fatorDoDia(date, sazRev),
-        spend: nivelMetaSpend * fatorDoDia(date, sazSpend),
-      };
-    });
-    const somaMeta = (lista, campo) => lista.reduce((a, x) => a + x[campo], 0);
+    const diasMeta = Array.from({ length: ultimoDia }, (_, i) => ({
+      date: diaStr(i + 1),
+      revenue: dia1.revenue,
+    }));
     const impostoMeta = calculaImpostos([...diasAnteriores, ...diasMeta], {})
       .filter((c) => c.date >= primeiro && c.date <= fim)
       .reduce((a, c) => a + c.imposto, 0);
-    const metaRev = somaMeta(diasMeta, "revenue");
-    const metaSpend = somaMeta(diasMeta, "spend");
+    const metaRev = dia1.revenue * ultimoDia;
+    const metaSpend = dia1.spend * ultimoDia;
     const metaNet = metaRev - metaSpend - impostoMeta - CUSTO_FIXO_MENSAL;
-    // quanto da meta de receita já deveria estar feito com os dias fechados
-    const metaAteOntem = somaMeta(diasMeta.slice(0, completos.length), "revenue");
     const feriadosDoMes = diasMeta
       .filter((d) => nomeDoFeriado(d.date))
       .map((d) => ({ date: d.date, nome: nomeDoFeriado(d.date), diaUtil: feriadoEmDiaUtil(d.date) }));
     const meta = {
       base: dia1.date,
-      // o dia 1 caiu em fim de semana ou feriado? a régua nasce de um dia fraco
-      baseFraca: diaDaSemana(dia1.date) === 0 || diaDaSemana(dia1.date) === 6 || feriadoEmDiaUtil(dia1.date),
-      dia1: { revenue: dia1.revenue, spend: dia1.spend },
-      diaUtilTipico: { revenue: nivelMetaRev, spend: nivelMetaSpend },
-      mediaDiaria: { revenue: metaRev / ultimoDia, spend: metaSpend / ultimoDia },
-      fracaoEsperada: metaRev > 0 ? metaAteOntem / metaRev : null,
+      mediaDiaria: { revenue: dia1.revenue, spend: dia1.spend },
       feriados: feriadosDoMes,
       revenue: metaRev,
       spend: metaSpend,
