@@ -312,7 +312,10 @@ function Celulas({ l, alvo }) {
   );
 }
 
-function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel }) {
+// `expansivel`: a linha abre a evolução dia a dia. `detalhe`: a linha abre o
+// que essa função devolver (ex.: os textos do anúncio).
+function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel, detalhe }) {
+  const abre = Boolean(expansivel || detalhe);
   // Padrão: take rate, do maior para o menor.
   const [ordem, setOrdem] = useState({ chave: "takeRate", desc: true });
   const [aberta, setAberta] = useState(null);
@@ -391,17 +394,17 @@ function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel }) 
         <tbody>
           {ordenadas.map((l) => {
             const id = l[chaveId];
-            const estaAberta = expansivel && aberta === id;
+            const estaAberta = abre && aberta === id;
             return (
               <Fragment key={id}>
                 <tr>
                   <td style={{ whiteSpace: "nowrap" }}>
-                    {expansivel ? (
+                    {abre ? (
                       <button
                         type="button"
                         onClick={() => setAberta(estaAberta ? null : id)}
                         aria-expanded={estaAberta}
-                        title="Ver evolução dia a dia"
+                        title={detalhe ? "Ver detalhes" : "Ver evolução dia a dia"}
                         style={{ all: "unset", cursor: "pointer", color: "var(--text)" }}
                       >
                         <span style={{ color: "var(--muted)", marginRight: 6 }}>
@@ -419,7 +422,7 @@ function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel }) 
                           fontSize: 11,
                           whiteSpace: "normal",
                           maxWidth: 420,
-                          marginLeft: expansivel ? 16 : 0,
+                          marginLeft: abre ? 16 : 0,
                         }}
                       >
                         {l.__sub}
@@ -443,7 +446,7 @@ function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel }) 
                           boxSizing: "border-box",
                         }}
                       >
-                        <Evolucao serie={l.serie} alvo={alvo} />
+                        {detalhe ? detalhe(l) : <Evolucao serie={l.serie} alvo={alvo} />}
                       </div>
                     </td>
                   </tr>
@@ -462,6 +465,128 @@ function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel }) 
         )}
       </table>
     </div>
+  );
+}
+
+// Palavra-chave e copy: buscadas só quando a aba abre, e de novo quando o
+// período muda.
+function Detalhado({ visao, qs, alvo, aliquota }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(null);
+  const [carregando, setCarregando] = useState(true);
+  const [filtro, setFiltro] = useState("");
+
+  useEffect(() => {
+    let vivo = true;
+    setCarregando(true);
+    setErr(null);
+    fetch(`/api/dashboard/campanhas?visao=${visao}&${qs}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!vivo) return;
+        if (j.erro) setErr(j.erro);
+        else setD(j);
+      })
+      .catch((e) => vivo && setErr(String(e?.message || e)))
+      .finally(() => vivo && setCarregando(false));
+    return () => {
+      vivo = false;
+    };
+  }, [visao, qs]);
+
+  const palavras = visao === "palavras";
+  const linhas = useMemo(() => {
+    const termo = filtro.trim().toLowerCase();
+    return (d?.itens || [])
+      .filter((x) => {
+        if (!termo) return true;
+        const texto = palavras
+          ? `${x.palavra} ${x.campanha} ${x.grupo}`
+          : `${x.titulos.join(" ")} ${x.descricoes.join(" ")} ${x.campanha} ${x.grupo}`;
+        return texto.toLowerCase().includes(termo);
+      })
+      .map((x) => ({
+        ...x,
+        __rot: palavras
+          ? x.palavra
+          : x.titulos.slice(0, 3).join(" · ") || `Anúncio ${x.anuncio}`,
+        __sub: [x.campanha, x.grupo].filter(Boolean).join(" › "),
+      }));
+  }, [d, filtro, palavras]);
+
+  if (carregando && !d) return <div className="loading">Carregando…</div>;
+  if (err) return <div className="banner">Indisponível: {err}</div>;
+  if (!d) return null;
+
+  return (
+    <>
+      <div className="legend" style={{ display: "block", marginBottom: 8, lineHeight: 1.5 }}>
+        {palavras ? (
+          <>
+            A <strong>palavra-chave comprada</strong> em cada grupo de anúncios, não o termo
+            que a pessoa digitou. Só campanhas de pesquisa têm palavra-chave: PMax, Demand
+            Gen e App ficam de fora, então o total daqui é menor que o da conta.
+          </>
+        ) : (
+          <>
+            Cada linha é um <strong>anúncio</strong>. Nos anúncios responsivos o Google
+            combina os títulos e as descrições, então o resultado é do anúncio inteiro, não
+            de um título isolado. Clique para ver todos os textos.
+          </>
+        )}{" "}
+        Receita é o valor de conversão do Google Ads.
+      </div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
+        <input
+          type="search"
+          value={filtro}
+          onChange={(e) => setFiltro(e.target.value)}
+          placeholder={palavras ? "Filtrar palavra ou campanha" : "Filtrar texto ou campanha"}
+          aria-label="Filtrar"
+          style={{
+            background: "var(--panel-2)",
+            color: "var(--text)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            padding: "6px 10px",
+            font: "inherit",
+            minWidth: 260,
+          }}
+        />
+        <span style={{ color: "var(--muted)", fontSize: 12 }}>
+          {linhas.length} de {d.itens.length}
+          {carregando ? " · atualizando…" : ""}
+        </span>
+      </div>
+      <Linhas
+        chaveId="id"
+        rotulo={palavras ? "Palavra-chave" : "Copy"}
+        alvo={alvo}
+        total={filtro.trim() ? null : d.total}
+        aliquota={aliquota}
+        linhas={linhas}
+        detalhe={
+          palavras
+            ? undefined
+            : (l) => (
+                <div style={{ whiteSpace: "normal", fontSize: 13, lineHeight: 1.6 }}>
+                  <div style={{ color: "var(--muted)", fontSize: 11, textTransform: "uppercase" }}>
+                    Títulos ({l.titulos.length})
+                  </div>
+                  <div style={{ marginBottom: 8 }}>{l.titulos.join(" · ") || "—"}</div>
+                  <div style={{ color: "var(--muted)", fontSize: 11, textTransform: "uppercase" }}>
+                    Descrições ({l.descricoes.length})
+                  </div>
+                  {l.descricoes.length ? (
+                    l.descricoes.map((t, i) => <div key={i}>{t}</div>)
+                  ) : (
+                    <div>—</div>
+                  )}
+                </div>
+              )
+        }
+      />
+    </>
   );
 }
 
@@ -680,6 +805,8 @@ function Conteudo() {
                 ["campanhas", "Por campanha"],
                 ["produto", "Por produto"],
                 ["tipo", "Por tipo"],
+                ["palavras", "Por palavra-chave"],
+                ["copys", "Por copy"],
                 ["banco", "Produtos no banco"],
               ].map(([k, rot]) => (
                 <Botao key={k} ativo={aba === k} onClick={() => setAba(k)}>
@@ -751,6 +878,16 @@ function Conteudo() {
                 total={d.total}
                 aliquota={aliquota}
                 linhas={d.tipos.map((t) => ({ ...t, __rot: t.tipo }))}
+              />
+            )}
+
+            {(aba === "palavras" || aba === "copys") && (
+              <Detalhado
+                key={aba}
+                visao={aba}
+                qs={`from=${d.periodo.de}&to=${d.periodo.ate}`}
+                alvo={alvo}
+                aliquota={aliquota}
               />
             )}
 
