@@ -2104,6 +2104,42 @@ async function fetchImpostos(from, to, nomes) {
   };
 }
 
+// ---------- Dia da semana na projeção ----------
+// Fim de semana vende menos. Projetar os dias que faltam pela média simples
+// erra para cima quando sobram mais sábados e domingos do que a base tinha, e
+// para baixo no caso contrário. O índice de cada dia da semana é a média
+// daquele dia dividida pela média dos sete — 1,00 é um dia típico.
+const DIAS_INDICE = 56; // 8 semanas: cada dia da semana aparece 8 vezes
+const diaDaSemana = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay(); // 0 = domingo
+const addDaysISO = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+function indicesDiaDaSemana(porDia, datas) {
+  const soma = Array(7).fill(0);
+  const n = Array(7).fill(0);
+  for (const d of datas) {
+    const dow = diaDaSemana(d);
+    soma[dow] += porDia.get(d) || 0;
+    n[dow]++;
+  }
+  // Sem as sete médias não há índice honesto: cai em 1 (média simples).
+  if (n.some((x) => x === 0)) return Array(7).fill(1);
+  const medias = soma.map((v, i) => v / n[i]);
+  const geral = medias.reduce((a, b) => a + b, 0) / 7;
+  if (!(geral > 0)) return Array(7).fill(1);
+  return medias.map((v) => v / geral);
+}
+
+// Nível "sem dia da semana" de uma base: quanto ela renderia num dia típico.
+// Uma base só de dias úteis não vira régua para um fim de semana.
+function nivelDaBase(base, campo, idx) {
+  const peso = base.reduce((a, x) => a + idx[diaDaSemana(x.date)], 0);
+  return peso > 0 ? base.reduce((a, x) => a + x[campo], 0) / peso : 0;
+}
+
 // GET /api/dashboard?projecao=1
 // Projeção do fechamento do mês corrente. O imposto NÃO é extrapolado: ele é
 // recalculado sobre a receita projetada, porque o adicional de IRPJ é
@@ -2132,9 +2168,16 @@ async function handleProjecao(searchParams) {
     const [y, m] = primeiro.split("-").map(Number);
     const inicioTri = `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
 
+    // O histórico serve a dois fins: o acumulado do imposto (desde o início do
+    // trimestre) e o índice de dia da semana (últimas 8 semanas).
+    const inicioIndice = addDaysISO(hoje, -DIAS_INDICE);
+    const inicioHist = inicioIndice < inicioTri ? inicioIndice : inicioTri;
+
     const [gads, bd] = await Promise.all([
-      fetchGoogleAds(primeiro, hoje, budget).catch(() => []),
-      fetchReceitaDoBanco(inicioTri, hoje, nomes, "dia"),
+      fetchGoogleAds(inicioIndice < primeiro ? inicioIndice : primeiro, hoje, budget).catch(
+        () => []
+      ),
+      fetchReceitaDoBanco(inicioHist, hoje, nomes, "dia"),
     ]);
 
     const receitaPorDia = new Map();
@@ -2177,7 +2220,7 @@ async function handleProjecao(searchParams) {
 
     // dias reais do trimestre ANTES do mês — alimentam o acumulado do adicional
     const diasAnteriores = [...receitaPorDia.entries()]
-      .filter(([d]) => d < primeiro)
+      .filter(([d]) => d < primeiro && d >= inicioTri)
       .map(([date, revenue]) => ({ date, revenue }))
       .sort((a, b) => (a.date < b.date ? -1 : 1));
 
@@ -2189,40 +2232,48 @@ async function handleProjecao(searchParams) {
     const proxMes = `${proxAno}-${String(proxNum).padStart(2, "0")}`;
     const proxDias = diasNoMes(`${proxMes}-01`);
 
+    // Índice de dia da semana, medido nos dias FECHADOS das últimas 8 semanas.
+    const datasIndice = [];
+    for (let d = inicioIndice; d < hoje; d = addDaysISO(d, 1)) datasIndice.push(d);
+    const idxRev = indicesDiaDaSemana(receitaPorDia, datasIndice);
+    const idxSpend = indicesDiaDaSemana(gastoPorDia, datasIndice);
+
     const cenario = (nome, base) => {
       const mRev = media(base, "revenue");
       const mSpend = media(base, "spend");
+      // nível de um dia típico; cada dia projetado é esse nível × o índice dele
+      const nRev = nivelDaBase(base, "revenue", idxRev);
+      const nSpend = nivelDaBase(base, "spend", idxSpend);
+      const projeta = (date) => ({
+        date,
+        revenue: nRev * idxRev[diaDaSemana(date)],
+        spend: nSpend * idxSpend[diaDaSemana(date)],
+      });
       const restantes = ultimoDia - diaHoje + 1; // hoje entra como dia projetado
       const somaCompletos = (campo) => completos.reduce((a, x) => a + x[campo], 0);
+      const futuros = Array.from({ length: restantes }, (_, i) => projeta(diaStr(diaHoje + i)));
+      const somaFuturos = (lista, campo) => lista.reduce((a, x) => a + x[campo], 0);
 
-      const dias = [
-        ...diasAnteriores,
-        ...completos,
-        ...Array.from({ length: restantes }, (_, i) => ({
-          date: diaStr(diaHoje + i),
-          revenue: mRev,
-        })),
-      ];
+      const dias = [...diasAnteriores, ...completos, ...futuros];
       const imposto = calculaImpostos(dias, {})
         .filter((c) => c.date >= primeiro && c.date <= fim)
         .reduce((a, c) => a + c.imposto, 0);
 
-      const revenue = somaCompletos("revenue") + mRev * restantes;
-      const spend = somaCompletos("spend") + mSpend * restantes;
+      const revenue = somaCompletos("revenue") + somaFuturos(futuros, "revenue");
+      const spend = somaCompletos("spend") + somaFuturos(futuros, "spend");
       const fixo = CUSTO_FIXO_MENSAL; // mês fechado paga o mensal cheio
 
       // O imposto do mês seguinte também é recalculado, na sequência do mês
       // corrente projetado: se os dois estão no mesmo trimestre, o acumulado
       // do adicional de IRPJ continua; se o trimestre vira, ele zera sozinho.
-      const diasProx = Array.from({ length: proxDias }, (_, i) => ({
-        date: `${proxMes}-${String(i + 1).padStart(2, "0")}`,
-        revenue: mRev,
-      }));
+      const diasProx = Array.from({ length: proxDias }, (_, i) =>
+        projeta(`${proxMes}-${String(i + 1).padStart(2, "0")}`)
+      );
       const impostoProx = calculaImpostos([...dias, ...diasProx], {})
         .filter((c) => c.date.slice(0, 7) === proxMes)
         .reduce((a, c) => a + c.imposto, 0);
-      const revProx = mRev * proxDias;
-      const spendProx = mSpend * proxDias;
+      const revProx = somaFuturos(diasProx, "revenue");
+      const spendProx = somaFuturos(diasProx, "spend");
       const netProx = revProx - spendProx - impostoProx - fixo;
       const proximo = {
         nome,
@@ -2323,6 +2374,8 @@ async function handleProjecao(searchParams) {
           roas: realSpend > 0 ? realRevenue / realSpend : null,
         },
         meta,
+        // 0 = domingo … 6 = sábado; 1,00 é um dia típico
+        diaDaSemana: { dias: datasIndice.length, revenue: idxRev, spend: idxSpend },
         cenarios: cenarios.map(({ proximo, ...c }) => c),
         proximoMes: {
           mes: proxMes,
