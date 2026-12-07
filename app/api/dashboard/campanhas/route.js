@@ -299,6 +299,127 @@ export function detectaConversaoSuspeita(campanhas, pisoTicket = 1) {
   return campanhas.filter((c) => c.conversions >= 10 && c.ticket != null && c.ticket < pisoTicket);
 }
 
+// ---------------------------------------------------------------- palavra-chave e copy
+//
+// Duas visões abaixo da campanha, cada uma numa chamada própria ao Windsor
+// (?visao=palavras e ?visao=copys): só são buscadas quando a aba é aberta, para
+// não pesar a carga da página.
+//   palavras -> a palavra-chave comprada (não o termo digitado), por grupo
+//   copys    -> o anúncio; num anúncio responsivo o Google mistura títulos e
+//               descrições, então o resultado é do ANÚNCIO, não de cada título
+
+const CAMPOS_VISAO = {
+  palavras: "campaign,ad_group_name,keyword_text",
+  copys:
+    "campaign,ad_group_name,ad_id,ad_type," +
+    "ad_group_ad_ad_responsive_search_ad_headlines," +
+    "ad_group_ad_ad_responsive_search_ad_descriptions",
+};
+
+export async function fetchVisao(visao, from, to, sinal) {
+  const key = process.env.WINDSOR_API_KEY;
+  if (!key) return { linhas: [], erro: "WINDSOR_API_KEY ausente" };
+  const contas = [process.env.GADS_ACCOUNT_PROCESSO || "Verifica Processo"];
+  const refreshSince = process.env.WINDSOR_REFRESH_SINCE || "3d";
+  const refreshInterval = process.env.WINDSOR_REFRESH_INTERVAL || "1h";
+  // Sem `date` nos campos: o Windsor já devolve somado no período, uma linha
+  // por palavra ou anúncio em vez de uma por dia.
+  const url =
+    `https://connectors.windsor.ai/google_ads?api_key=${encodeURIComponent(key)}` +
+    `&date_from=${from}&date_to=${to}` +
+    `&fields=${CAMPOS_VISAO[visao]},account_name,spend,clicks,impressions,conversions,conversion_value` +
+    `&_renderer=json` +
+    `&refresh_since=${encodeURIComponent(refreshSince)}` +
+    `&refresh_interval=${encodeURIComponent(refreshInterval)}`;
+  try {
+    const res = await fetch(url, { signal: sinal, cache: "no-store" });
+    if (!res.ok) {
+      const t = await res.text().catch(() => "");
+      return {
+        linhas: [],
+        erro:
+          res.status === 401 || res.status === 403
+            ? "WINDSOR_API_KEY inválida ou sem acesso."
+            : `Windsor ${res.status}: ${t.slice(0, 160)}`,
+      };
+    }
+    const json = JSON.parse(await res.text());
+    const brutas = Array.isArray(json) ? json : json?.data || [];
+    return {
+      linhas: brutas.filter((l) => {
+        const n = String(l.account_name ?? "").trim();
+        return !n || contas.includes(n);
+      }),
+    };
+  } catch (e) {
+    return {
+      linhas: [],
+      erro: e?.name === "AbortError" ? "Windsor não respondeu a tempo." : String(e?.message || e),
+    };
+  }
+}
+
+// Títulos e descrições chegam como texto JSON: [{"text": "..."}, ...].
+export function textosDoAnuncio(bruto) {
+  if (Array.isArray(bruto)) return bruto.map((x) => x?.text ?? x).filter(Boolean).map(String);
+  if (typeof bruto !== "string" || !bruto.trim()) return [];
+  try {
+    const lista = JSON.parse(bruto);
+    return Array.isArray(lista)
+      ? lista.map((x) => x?.text ?? x).filter(Boolean).map(String)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function montaVisao(visao, linhas, mapa) {
+  const grupos = new Map();
+  for (const l of linhas) {
+    const campanha = String(l.campaign ?? "").trim() || "(sem nome)";
+    const grupo = String(l.ad_group_name ?? "").trim();
+    let id;
+    let extra;
+    if (visao === "palavras") {
+      const palavra = String(l.keyword_text ?? "").trim();
+      if (!palavra) continue; // campanha sem palavra-chave (PMax, Demand Gen, App)
+      id = `${campanha}|${grupo}|${palavra}`;
+      extra = { palavra };
+    } else {
+      const anuncio = String(l.ad_id ?? "").trim();
+      if (!anuncio) continue;
+      id = anuncio;
+      extra = {
+        anuncio,
+        tipoAnuncio: String(l.ad_type ?? "").trim() || null,
+        titulos: textosDoAnuncio(l.ad_group_ad_ad_responsive_search_ad_headlines),
+        descricoes: textosDoAnuncio(l.ad_group_ad_ad_responsive_search_ad_descriptions),
+      };
+    }
+    if (!grupos.has(id)) {
+      grupos.set(id, { id, campanha, grupo, ...extra, bruto: zeroC() });
+    }
+    somaC(grupos.get(id).bruto, {
+      spend: num(l.spend),
+      clicks: num(l.clicks),
+      impressions: num(l.impressions),
+      conversions: num(l.conversions),
+      convValue: num(l.conversion_value),
+    });
+  }
+
+  const total = zeroC();
+  const itens = [...grupos.values()]
+    // quem não teve nem gasto nem clique só polui a lista
+    .filter((g) => g.bruto.spend > 0 || g.bruto.clicks > 0)
+    .map(({ bruto, ...g }) => {
+      somaC(total, bruto);
+      return { ...g, produto: produtoDaCampanha(g.campanha, mapa), ...derivadas(bruto) };
+    })
+    .sort((a, b) => (b.takeRate ?? -Infinity) - (a.takeRate ?? -Infinity));
+  return { itens, total: derivadas(total) };
+}
+
 // ---------------------------------------------------------------- Postgres
 
 async function detectaColunasView(client, view) {
@@ -388,6 +509,51 @@ export async function GET(request) {
       return NextResponse.json({ erro: String(e?.message || e) }, { status: 500 });
     } finally {
       await client.end().catch(() => {});
+    }
+  }
+
+  // /api/dashboard/campanhas?visao=palavras | copys
+  const visao = searchParams.get("visao");
+  if (visao) {
+    const semCache = { "Cache-Control": "no-store" };
+    if (!CAMPOS_VISAO[visao]) {
+      return NextResponse.json(
+        { erro: "visao inválida: use palavras ou copys." },
+        { status: 400, headers: semCache }
+      );
+    }
+    const ctrlVisao = new AbortController();
+    const timerVisao = setTimeout(() => ctrlVisao.abort(), 40000);
+    try {
+      const r = await fetchVisao(visao, de, ate, ctrlVisao.signal);
+      if (r.erro) {
+        return NextResponse.json(
+          { erro: `Google Ads indisponível: ${r.erro}` },
+          { status: 502, headers: semCache }
+        );
+      }
+      return NextResponse.json(
+        {
+          visao,
+          periodo: { de, ate },
+          roasAlvo: ROAS_ALVO,
+          // ?limite=N corta a lista (o total continua sendo de tudo): serve para
+          // conferir a rota sem baixar centenas de linhas
+          ...(() => {
+            const m = montaVisao(visao, r.linhas, carregaMapa());
+            const n = Number(searchParams.get("limite"));
+            return {
+              totalItens: m.itens.length,
+              itens: n > 0 ? m.itens.slice(0, n) : m.itens,
+              total: m.total,
+            };
+          })(),
+          geradoEm: new Date().toISOString(),
+        },
+        { headers: semCache }
+      );
+    } finally {
+      clearTimeout(timerVisao);
     }
   }
 
