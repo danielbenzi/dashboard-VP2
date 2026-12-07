@@ -302,13 +302,19 @@ const buscaProjecao = () => {
   return projecaoEmCurso;
 };
 
-// "sáb −22% · dom −33%": quanto o fim de semana rende contra um dia típico.
-// Vazio quando a rota não mediu o índice (histórico curto: tudo vale 1,00).
+// "sábado −51%, domingo −62% e feriado em dia útil −21%": quanto cada dia
+// fraco rende contra um dia útil típico. Vazio quando a rota não mediu o
+// índice (histórico curto: tudo vale 1,00).
 function textoFimDeSemana(dds) {
   const idx = dds?.revenue;
-  if (!idx || idx.every((v) => v === 1)) return null;
+  if (!idx || dds.medido === false || idx.every((v) => v === 1)) return null;
   const p = (v) => `${v >= 1 ? "+" : "−"}${Math.abs((v - 1) * 100).toFixed(0)}%`;
-  return `sábado ${p(idx[6])} e domingo ${p(idx[0])} de receita contra um dia típico`;
+  const fer = dds.feriado?.revenue;
+  return (
+    `sábado ${p(idx[6])}, domingo ${p(idx[0])}` +
+    (fer != null ? ` e feriado em dia útil ${p(fer)}` : "") +
+    " de receita contra um dia útil típico"
+  );
 }
 
 // Alcance da meta do mês. A meta é o resultado do dia 1 repetido em todos os
@@ -364,7 +370,11 @@ function MetaSection() {
 
   const meta = d.meta;
   const real = d.realizado;
-  const esperado = (d.diasDecorridos - 1) / d.diasDoMes; // dias fechados ÷ dias do mês
+  // Quanto da meta os dias fechados já deveriam ter entregue. Vem da rota com
+  // o peso de cada dia; sem ele, cai na proporção simples de dias.
+  const esperado = meta.fracaoEsperada ?? (d.diasDecorridos - 1) / d.diasDoMes;
+  const fds = textoFimDeSemana(d.diaDaSemana);
+  const feriados = (meta.feriados || []).filter((f) => f.diaUtil);
   const itens = [
     { rot: "Receita", campo: "revenue" },
     { rot: "Take rate", campo: "takeRate" },
@@ -379,13 +389,28 @@ function MetaSection() {
       <div className="table-card">
         <div className="legend" style={{ display: "block", lineHeight: 1.5 }}>
           <strong style={{ color: "var(--text)" }}>
-            Meta = resultado do dia {fmtDate(meta.base)} repetido nos {d.diasDoMes} dias do mês
+            Meta = ritmo do dia {fmtDate(meta.base)} levado para o mês inteiro, com o peso de
+            cada dia
           </strong>
           <div style={{ marginTop: 4 }}>
-            {fmtMoney(meta.mediaDiaria.revenue)} de receita e{" "}
-            {fmtMoney(meta.mediaDiaria.spend)} de investimento por dia. A meta não se move
-            ao longo do mês. A barra mostra quanto dela já foi realizado; o traço marca onde
-            o mês deveria estar hoje ({d.diasDecorridos - 1} de {d.diasDoMes} dias fechados).
+            O dia {fmtDate(meta.base)} fez {fmtMoney((meta.dia1 || meta.mediaDiaria).revenue)} de
+            receita
+            {meta.diaUtilTipico && (
+              <>
+                , o que equivale a {fmtMoney(meta.diaUtilTipico.revenue)} num dia útil típico
+              </>
+            )}
+            . Cada dia do mês tem a sua meta: dia útil cheio, fim de semana e feriado menores
+            {fds ? ` (nas últimas 8 semanas, ${fds})` : ""}.{" "}
+            {feriados.length > 0
+              ? `Feriados em dia útil neste mês: ${feriados
+                  .map((f) => `${fmtDate(f.date)} ${f.nome}`)
+                  .join(", ")}. `
+              : "Não há feriado em dia útil neste mês. "}
+            A meta não se move ao longo do mês. A barra mostra quanto dela já foi realizado; o
+            traço marca onde o mês deveria estar com os {d.diasDecorridos - 1} dias fechados.
+            {meta.baseFraca &&
+              " Atenção: o dia 1 caiu em fim de semana ou feriado, então a régua nasce de um dia fraco e é menos confiável."}
           </div>
         </div>
 
@@ -448,7 +473,7 @@ function MetaSection() {
             >
               {fmtRoas(real.roas)}
             </div>
-            <div className="sub">meta {fmtRoas(meta.roas)} (ROAS do dia 1)</div>
+            <div className="sub">meta {fmtRoas(meta.roas)} (ROAS da meta do mês)</div>
           </div>
         </div>
 
@@ -459,8 +484,8 @@ function MetaSection() {
             o ritmo de todos os dias fechados do mês e o ritmo só dos últimos 7.{" "}
             {textoFimDeSemana(d.diaDaSemana) ? (
               <>
-                Cada dia que falta é projetado pelo <strong>dia da semana</strong> dele:
-                nas últimas 8 semanas, {textoFimDeSemana(d.diaDaSemana)}.
+                Cada dia que falta é projetado pelo <strong>dia da semana</strong> dele e
+                pelos feriados.
               </>
             ) : (
               <>Ainda sem histórico para ajustar por dia da semana: vale a média simples.</>
@@ -650,7 +675,7 @@ function ProjecaoSection() {
               só os dias <strong>fechados</strong> (1 a {d.diasDecorridos - 1}) —
               hoje está pela metade e puxaria o ritmo para baixo.
               {textoFimDeSemana(d.diaDaSemana) &&
-                ` Os dias que faltam são projetados pelo dia da semana (${textoFimDeSemana(d.diaDaSemana)}), não pela média simples.`}
+                ` Os dias que faltam são projetados pelo dia da semana e pelos feriados (${textoFimDeSemana(d.diaDaSemana)}), não pela média simples.`}
               {" "}O imposto da projeção é <strong>recalculado</strong> sobre a receita
               projetada, não multiplicado: o adicional de IRPJ só incide acima de{" "}
               R$ 20 mil de lucro presumido por mês do trimestre, então a alíquota
@@ -672,7 +697,7 @@ function ProjecaoSection() {
                 </strong>
                 <div style={{ marginTop: 4 }}>
                   O mesmo ritmo de receita e investimento, aplicado aos {prox.dias} dias de{" "}
-                  {nomeMes(prox.mes)} com o peso de cada dia da semana. É uma régua, não uma
+                  {nomeMes(prox.mes)} com o peso de cada dia da semana e dos feriados. É uma régua, não uma
                   previsão: não considera feriados, sazonalidade nem mudança de verba. O imposto é
                   recalculado na sequência do trimestre e os custos fixos entram cheios.
                 </div>

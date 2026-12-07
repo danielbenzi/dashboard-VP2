@@ -2104,11 +2104,11 @@ async function fetchImpostos(from, to, nomes) {
   };
 }
 
-// ---------- Dia da semana na projeção ----------
-// Fim de semana vende menos. Projetar os dias que faltam pela média simples
-// erra para cima quando sobram mais sábados e domingos do que a base tinha, e
-// para baixo no caso contrário. O índice de cada dia da semana é a média
-// daquele dia dividida pela média dos sete — 1,00 é um dia típico.
+// ---------- Dia da semana e feriado na projeção ----------
+// Fim de semana e feriado vendem menos. Projetar os dias que faltam (ou montar
+// a meta) pela média simples ignora isso. Cada dia ganha um FATOR:
+//   fator = índice do dia da semana × (fator de feriado, se for feriado em dia útil)
+// 1,00 é um dia útil típico.
 const DIAS_INDICE = 56; // 8 semanas: cada dia da semana aparece 8 vezes
 const diaDaSemana = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay(); // 0 = domingo
 const addDaysISO = (iso, n) => {
@@ -2117,26 +2117,112 @@ const addDaysISO = (iso, n) => {
   return d.toISOString().slice(0, 10);
 };
 
-function indicesDiaDaSemana(porDia, datas) {
-  const soma = Array(7).fill(0);
-  const n = Array(7).fill(0);
-  for (const d of datas) {
-    const dow = diaDaSemana(d);
-    soma[dow] += porDia.get(d) || 0;
-    n[dow]++;
+// Feriados nacionais. Os móveis saem da Páscoa. Carnaval e Corpus Christi são
+// ponto facultativo, mas o movimento cai igual, então entram.
+function pascoa(ano) {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+}
+const FERIADOS_FIXOS = {
+  "01-01": "Confraternização Universal",
+  "04-21": "Tiradentes",
+  "05-01": "Dia do Trabalho",
+  "09-07": "Independência",
+  "10-12": "Nossa Senhora Aparecida",
+  "11-02": "Finados",
+  "11-15": "Proclamação da República",
+  "11-20": "Consciência Negra",
+  "12-25": "Natal",
+};
+const feriadosCache = new Map();
+function feriadosDoAno(ano) {
+  if (!feriadosCache.has(ano)) {
+    const m = new Map();
+    for (const [md, nome] of Object.entries(FERIADOS_FIXOS)) m.set(`${ano}-${md}`, nome);
+    const p = pascoa(ano);
+    m.set(addDaysISO(p, -48), "Carnaval");
+    m.set(addDaysISO(p, -47), "Carnaval");
+    m.set(addDaysISO(p, -2), "Sexta-feira Santa");
+    m.set(addDaysISO(p, 60), "Corpus Christi");
+    feriadosCache.set(ano, m);
   }
-  // Sem as sete médias não há índice honesto: cai em 1 (média simples).
-  if (n.some((x) => x === 0)) return Array(7).fill(1);
-  const medias = soma.map((v, i) => v / n[i]);
-  const geral = medias.reduce((a, b) => a + b, 0) / 7;
-  if (!(geral > 0)) return Array(7).fill(1);
-  return medias.map((v) => v / geral);
+  return feriadosCache.get(ano);
+}
+const nomeDoFeriado = (iso) => feriadosDoAno(Number(iso.slice(0, 4))).get(iso) || null;
+// Feriado em sábado ou domingo não muda nada: o dia já é fraco.
+const feriadoEmDiaUtil = (iso) => {
+  const dow = diaDaSemana(iso);
+  return dow !== 0 && dow !== 6 && nomeDoFeriado(iso) != null;
+};
+
+const mediana = (lista) => {
+  if (!lista.length) return null;
+  const o = [...lista].sort((x, y) => x - y);
+  const meio = Math.floor(o.length / 2);
+  return o.length % 2 ? o[meio] : (o[meio - 1] + o[meio]) / 2;
+};
+
+// Sem histórico de feriado na janela, vale este fator. Medido em out–nov/2026:
+// três feriados em dia útil renderam 0,95, 0,70 e 0,62 do dia normal.
+const FERIADO_FATOR_PADRAO = Math.min(
+  1,
+  Math.max(0.1, Number(process.env.FERIADO_FATOR) || 0.7)
+);
+
+// Índice de cada dia da semana e fator de feriado, medidos no histórico.
+// MEDIANA, não média: uma semana de campanha pausada ou um feriado dentro da
+// janela não pode puxar o índice daquele dia da semana para baixo.
+function medeSazonalidade(porDia, datas) {
+  const porDow = Array.from({ length: 7 }, () => []);
+  for (const d of datas) {
+    if (feriadoEmDiaUtil(d)) continue; // feriado é medido à parte
+    porDow[diaDaSemana(d)].push(porDia.get(d) || 0);
+  }
+  const medianas = porDow.map(mediana);
+  // Sem as sete medianas não há índice honesto: tudo vale 1 (média simples).
+  if (medianas.some((v) => v == null)) {
+    return { indice: Array(7).fill(1), feriado: FERIADO_FATOR_PADRAO, medido: false, feriados: 0 };
+  }
+  // 1,00 = dia útil típico (segunda a sexta)
+  const util = (medianas[1] + medianas[2] + medianas[3] + medianas[4] + medianas[5]) / 5;
+  if (!(util > 0)) {
+    return { indice: Array(7).fill(1), feriado: FERIADO_FATOR_PADRAO, medido: false, feriados: 0 };
+  }
+  const indice = medianas.map((v) => v / util);
+
+  // quanto um feriado em dia útil rendeu contra a mediana daquele dia da semana
+  const razoes = [];
+  for (const d of datas) {
+    if (!feriadoEmDiaUtil(d)) continue;
+    const base = medianas[diaDaSemana(d)];
+    if (base > 0) razoes.push((porDia.get(d) || 0) / base);
+  }
+  const medidoFeriado = mediana(razoes);
+  const feriado =
+    medidoFeriado == null ? FERIADO_FATOR_PADRAO : Math.min(1, Math.max(0.1, medidoFeriado));
+  return { indice, feriado, medido: true, feriados: razoes.length };
 }
 
-// Nível "sem dia da semana" de uma base: quanto ela renderia num dia típico.
-// Uma base só de dias úteis não vira régua para um fim de semana.
-function nivelDaBase(base, campo, idx) {
-  const peso = base.reduce((a, x) => a + idx[diaDaSemana(x.date)], 0);
+const fatorDoDia = (iso, saz) =>
+  saz.indice[diaDaSemana(iso)] * (feriadoEmDiaUtil(iso) ? saz.feriado : 1);
+
+// Nível de um dia útil típico implícito numa base: uma base só de dias úteis
+// não vira régua para um fim de semana, nem uma base com feriado para dia cheio.
+function nivelDaBase(base, campo, saz) {
+  const peso = base.reduce((a, x) => a + fatorDoDia(x.date, saz), 0);
   return peso > 0 ? base.reduce((a, x) => a + x[campo], 0) / peso : 0;
 }
 
@@ -2232,22 +2318,22 @@ async function handleProjecao(searchParams) {
     const proxMes = `${proxAno}-${String(proxNum).padStart(2, "0")}`;
     const proxDias = diasNoMes(`${proxMes}-01`);
 
-    // Índice de dia da semana, medido nos dias FECHADOS das últimas 8 semanas.
+    // Sazonalidade medida nos dias FECHADOS das últimas 8 semanas.
     const datasIndice = [];
     for (let d = inicioIndice; d < hoje; d = addDaysISO(d, 1)) datasIndice.push(d);
-    const idxRev = indicesDiaDaSemana(receitaPorDia, datasIndice);
-    const idxSpend = indicesDiaDaSemana(gastoPorDia, datasIndice);
+    const sazRev = medeSazonalidade(receitaPorDia, datasIndice);
+    const sazSpend = medeSazonalidade(gastoPorDia, datasIndice);
 
     const cenario = (nome, base) => {
       const mRev = media(base, "revenue");
       const mSpend = media(base, "spend");
       // nível de um dia típico; cada dia projetado é esse nível × o índice dele
-      const nRev = nivelDaBase(base, "revenue", idxRev);
-      const nSpend = nivelDaBase(base, "spend", idxSpend);
+      const nRev = nivelDaBase(base, "revenue", sazRev);
+      const nSpend = nivelDaBase(base, "spend", sazSpend);
       const projeta = (date) => ({
         date,
-        revenue: nRev * idxRev[diaDaSemana(date)],
-        spend: nSpend * idxSpend[diaDaSemana(date)],
+        revenue: nRev * fatorDoDia(date, sazRev),
+        spend: nSpend * fatorDoDia(date, sazSpend),
       });
       const restantes = ultimoDia - diaHoje + 1; // hoje entra como dia projetado
       const somaCompletos = (campo) => completos.reduce((a, x) => a + x[campo], 0);
@@ -2319,23 +2405,42 @@ async function handleProjecao(searchParams) {
       .reduce((a, c) => a + c.imposto, 0);
     const fixoReal = CUSTO_FIXO_MENSAL * (diaHoje / ultimoDia);
 
-    // META DO MÊS: o resultado do dia 1 repetido em todos os dias do mês. É
-    // fixa — não se move com o ritmo — e por isso serve de régua para o que
-    // foi realizado e para o fechamento projetado.
+    // META DO MÊS: o ritmo do dia 1 levado para o mês inteiro, respeitando o
+    // peso de cada dia. O dia 1 é convertido em "dia útil típico" (dividido
+    // pelo fator dele) e cada dia do mês recebe esse nível × o próprio fator —
+    // sábado, domingo e feriado têm meta menor. É fixa: não se move com o ritmo.
     const dia1 = completos[0];
-    const diasMeta = Array.from({ length: ultimoDia }, (_, i) => ({
-      date: diaStr(i + 1),
-      revenue: dia1.revenue,
-    }));
+    const nivelMetaRev = nivelDaBase([dia1], "revenue", sazRev);
+    const nivelMetaSpend = nivelDaBase([dia1], "spend", sazSpend);
+    const diasMeta = Array.from({ length: ultimoDia }, (_, i) => {
+      const date = diaStr(i + 1);
+      return {
+        date,
+        revenue: nivelMetaRev * fatorDoDia(date, sazRev),
+        spend: nivelMetaSpend * fatorDoDia(date, sazSpend),
+      };
+    });
+    const somaMeta = (lista, campo) => lista.reduce((a, x) => a + x[campo], 0);
     const impostoMeta = calculaImpostos([...diasAnteriores, ...diasMeta], {})
       .filter((c) => c.date >= primeiro && c.date <= fim)
       .reduce((a, c) => a + c.imposto, 0);
-    const metaRev = dia1.revenue * ultimoDia;
-    const metaSpend = dia1.spend * ultimoDia;
+    const metaRev = somaMeta(diasMeta, "revenue");
+    const metaSpend = somaMeta(diasMeta, "spend");
     const metaNet = metaRev - metaSpend - impostoMeta - CUSTO_FIXO_MENSAL;
+    // quanto da meta de receita já deveria estar feito com os dias fechados
+    const metaAteOntem = somaMeta(diasMeta.slice(0, completos.length), "revenue");
+    const feriadosDoMes = diasMeta
+      .filter((d) => nomeDoFeriado(d.date))
+      .map((d) => ({ date: d.date, nome: nomeDoFeriado(d.date), diaUtil: feriadoEmDiaUtil(d.date) }));
     const meta = {
       base: dia1.date,
-      mediaDiaria: { revenue: dia1.revenue, spend: dia1.spend },
+      // o dia 1 caiu em fim de semana ou feriado? a régua nasce de um dia fraco
+      baseFraca: diaDaSemana(dia1.date) === 0 || diaDaSemana(dia1.date) === 6 || feriadoEmDiaUtil(dia1.date),
+      dia1: { revenue: dia1.revenue, spend: dia1.spend },
+      diaUtilTipico: { revenue: nivelMetaRev, spend: nivelMetaSpend },
+      mediaDiaria: { revenue: metaRev / ultimoDia, spend: metaSpend / ultimoDia },
+      fracaoEsperada: metaRev > 0 ? metaAteOntem / metaRev : null,
+      feriados: feriadosDoMes,
       revenue: metaRev,
       spend: metaSpend,
       takeRate: metaRev - metaSpend,
@@ -2374,8 +2479,14 @@ async function handleProjecao(searchParams) {
           roas: realSpend > 0 ? realRevenue / realSpend : null,
         },
         meta,
-        // 0 = domingo … 6 = sábado; 1,00 é um dia típico
-        diaDaSemana: { dias: datasIndice.length, revenue: idxRev, spend: idxSpend },
+        // índices: 0 = domingo … 6 = sábado; 1,00 é um dia útil típico
+        diaDaSemana: {
+          dias: datasIndice.length,
+          medido: sazRev.medido,
+          revenue: sazRev.indice,
+          spend: sazSpend.indice,
+          feriado: { revenue: sazRev.feriado, spend: sazSpend.feriado, medidos: sazRev.feriados },
+        },
         cenarios: cenarios.map(({ proximo, ...c }) => c),
         proximoMes: {
           mes: proxMes,
