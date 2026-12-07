@@ -302,6 +302,15 @@ const buscaProjecao = () => {
   return projecaoEmCurso;
 };
 
+// "sáb −22% · dom −33%": quanto o fim de semana rende contra um dia típico.
+// Vazio quando a rota não mediu o índice (histórico curto: tudo vale 1,00).
+function textoFimDeSemana(dds) {
+  const idx = dds?.revenue;
+  if (!idx || idx.every((v) => v === 1)) return null;
+  const p = (v) => `${v >= 1 ? "+" : "−"}${Math.abs((v - 1) * 100).toFixed(0)}%`;
+  return `sábado ${p(idx[6])} e domingo ${p(idx[0])} de receita contra um dia típico`;
+}
+
 // Alcance da meta do mês. A meta é o resultado do dia 1 repetido em todos os
 // dias do mês; aqui ela é comparada com o realizado e com o fechamento
 // projetado no ritmo atual.
@@ -446,9 +455,16 @@ function MetaSection() {
         <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 18 }}>
           <strong style={{ color: "var(--text)" }}>Onde o mês chega no ritmo atual</strong>
           <div style={{ marginTop: 4 }}>
-            Os dias já fechados somados ao ritmo médio aplicado aos dias que faltam, em
-            dois cenários: a média de todos os dias fechados do mês e a média só dos
-            últimos 7.
+            Os dias já fechados somados à projeção dos dias que faltam, em dois cenários:
+            o ritmo de todos os dias fechados do mês e o ritmo só dos últimos 7.{" "}
+            {textoFimDeSemana(d.diaDaSemana) ? (
+              <>
+                Cada dia que falta é projetado pelo <strong>dia da semana</strong> dele:
+                nas últimas 8 semanas, {textoFimDeSemana(d.diaDaSemana)}.
+              </>
+            ) : (
+              <>Ainda sem histórico para ajustar por dia da semana: vale a média simples.</>
+            )}
           </div>
         </div>
         <div className="table-scroll">
@@ -633,6 +649,8 @@ function ProjecaoSection() {
               {d.diasDecorridos} de {d.diasDoMes} dias corridos. A média diária usa
               só os dias <strong>fechados</strong> (1 a {d.diasDecorridos - 1}) —
               hoje está pela metade e puxaria o ritmo para baixo.
+              {textoFimDeSemana(d.diaDaSemana) &&
+                ` Os dias que faltam são projetados pelo dia da semana (${textoFimDeSemana(d.diaDaSemana)}), não pela média simples.`}
               {" "}O imposto da projeção é <strong>recalculado</strong> sobre a receita
               projetada, não multiplicado: o adicional de IRPJ só incide acima de{" "}
               R$ 20 mil de lucro presumido por mês do trimestre, então a alíquota
@@ -653,9 +671,9 @@ function ProjecaoSection() {
                   E {nomeMes(prox.mes)}, se o ritmo de hoje se mantiver
                 </strong>
                 <div style={{ marginTop: 4 }}>
-                  As mesmas médias diárias de receita e investimento, aplicadas aos{" "}
-                  {prox.dias} dias de {nomeMes(prox.mes)}. É uma régua, não uma previsão:
-                  não considera feriados, sazonalidade nem mudança de verba. O imposto é
+                  O mesmo ritmo de receita e investimento, aplicado aos {prox.dias} dias de{" "}
+                  {nomeMes(prox.mes)} com o peso de cada dia da semana. É uma régua, não uma
+                  previsão: não considera feriados, sazonalidade nem mudança de verba. O imposto é
                   recalculado na sequência do trimestre e os custos fixos entram cheios.
                 </div>
               </div>
