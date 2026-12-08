@@ -231,6 +231,33 @@ function HojeSection() {
   const d = temForma(bruto) ? bruto : null;
   const horas = d?.hoje?.horas || [];
   const diaMostrado = dia || hojeReal;
+
+  // Imposto e custo fixo do dia vêm da rota principal, que é quem sabe o
+  // regime e a alíquota efetiva. Aqui só se aplica: imposto = receita da hora ×
+  // alíquota do dia; custo fixo = o do dia dividido igualmente pelas 24 horas.
+  // Sem essa resposta as três colunas ficam em "—", nunca com número inventado.
+  const [fisco, setFisco] = useState(null);
+  useEffect(() => {
+    if (!diaMostrado) return;
+    let vivo = true;
+    setFisco(null);
+    fetch(`/api/dashboard?from=${diaMostrado}&to=${diaMostrado}&comparar=0`)
+      .then((r) => r.json())
+      .then((j) => {
+        const t = j?.total;
+        if (vivo && t && Number.isFinite(t.taxRate)) {
+          setFisco({ aliquota: t.taxRate, fixoDia: Number(t.fixedCost) || 0 });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [diaMostrado]);
+  const fixoHora = fisco ? fisco.fixoDia / 24 : null;
+  // Lucro da hora: só existe com custo fechado (take rate) e com o fisco em mãos.
+  const liquido = (h) =>
+    !fisco || h.takeRate == null ? null : h.takeRate - h.receita * fisco.aliquota - fixoHora;
   const rotuloDia = dia ? `${dia.slice(8, 10)}/${dia.slice(5, 7)}` : "hoje";
 
   // O máximo da barra ignora as horas de amostra baixa: uma hora com 1 de 1
@@ -330,6 +357,23 @@ function HojeSection() {
               {fmtPct(d.hoje.total.conversao)} ({fmtNum(d.hoje.total.pagas)} de{" "}
               {fmtNum(d.hoje.total.criadas)}) · {fmtMoney(d.hoje.total.receita)}
               {d.hoje.total.roas != null && <> · ROAS {fmtRoas(d.hoje.total.roas)}</>}
+              {(() => {
+                // soma só as horas com custo fechado: é o lucro do que já dá para medir
+                const fechadas = horas.filter(
+                  (h) => liquido(h) != null && !(h.criadas === 0 && !(h.custo > 0))
+                );
+                if (!fechadas.length) return null;
+                const total = fechadas.reduce((a, h) => a + liquido(h), 0);
+                return (
+                  <>
+                    {" "}
+                    · lucro líquido{" "}
+                    <span style={{ color: total >= 0 ? "var(--green)" : "var(--red)" }}>
+                      {fmtMoney(total)}
+                    </span>
+                  </>
+                );
+              })()}
             </strong>
             <span style={{ marginLeft: 10, fontWeight: 400 }}>
               atualizado às {hhmmRelogio(em)}
@@ -355,7 +399,17 @@ function HojeSection() {
               criada 14h50 e paga 15h10 conta inteira nas 14h. É o que responde qual
               horário converte — e é a mesma hora em que o anúncio gastou, então ROAS
               e take rate só fecham nessa base. Hora sem cobrança criada aparece
-              como — , não como 0%.
+              como — , não como 0%.{" "}
+              {fisco ? (
+                <>
+                  <strong>Lucro líquido</strong> = take rate − imposto ({fmtPct(fisco.aliquota)}{" "}
+                  da receita, a alíquota efetiva do dia) − custo fixo ({fmtMoney(fisco.fixoDia)}{" "}
+                  do dia, dividido igualmente pelas 24 horas). O lucro do topo soma só as
+                  horas com gasto já fechado.
+                </>
+              ) : (
+                <>Imposto, custo fixo e lucro líquido aparecem quando a alíquota do dia chegar.</>
+              )}
             </div>
           </div>
 
@@ -372,6 +426,9 @@ function HojeSection() {
                   <th>Custo</th>
                   <th>Receita</th>
                   <th>Take rate</th>
+                  <th>Imposto</th>
+                  <th>Custo fixo</th>
+                  <th>Lucro líquido</th>
                   <th>ROAS</th>
                   <th>Ticket</th>
                   <th>CPA</th>
@@ -454,6 +511,23 @@ function HojeSection() {
                       <td className={h.takeRate == null ? undefined : h.takeRate >= 0 ? "pos" : "neg"}>
                         {fmtMoney(h.takeRate)}
                       </td>
+                      <td className={fisco && h.receita > 0 ? "neg" : undefined}>
+                        {fisco && h.receita > 0 ? fmtMoney(h.receita * fisco.aliquota) : "—"}
+                      </td>
+                      <td className={fisco && !vazia ? "neg" : undefined}>
+                        {fisco && !vazia ? fmtMoney(fixoHora) : "—"}
+                      </td>
+                      {(() => {
+                        const l = vazia ? null : liquido(h);
+                        return (
+                          <td
+                            className={l == null ? undefined : l >= 0 ? "pos" : "neg"}
+                            style={{ fontWeight: 600 }}
+                          >
+                            {fmtMoney(l)}
+                          </td>
+                        );
+                      })()}
                       <td
                         style={{
                           fontVariantNumeric: "tabular-nums",
