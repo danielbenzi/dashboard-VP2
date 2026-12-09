@@ -512,6 +512,61 @@ export async function GET(request) {
     }
   }
 
+  // /api/dashboard/campanhas?debug=cliques&dia=AAAA-MM-DD — mede quanto custa
+  // puxar o relatório de cliques de UM dia (linhas, tamanho, tempo). Devolve só
+  // contagens por campanha; nenhum identificador de clique sai daqui.
+  if (searchParams.get("debug") === "cliques") {
+    const key = process.env.WINDSOR_API_KEY;
+    const dia = searchParams.get("dia") || ate;
+    if (!key) return NextResponse.json({ erro: "WINDSOR_API_KEY ausente" }, { status: 500 });
+    const t0 = Date.now();
+    const ctrlC = new AbortController();
+    const timerC = setTimeout(() => ctrlC.abort(), 50000);
+    try {
+      const res = await fetch(
+        `https://connectors.windsor.ai/google_ads?api_key=${encodeURIComponent(key)}` +
+          `&date_from=${dia}&date_to=${dia}&fields=click_view_gclid,campaign,date&_renderer=json`,
+        { signal: ctrlC.signal, cache: "no-store" }
+      );
+      const texto = await res.text();
+      const tRede = Date.now() - t0;
+      if (!res.ok) {
+        return NextResponse.json(
+          { erro: `Windsor ${res.status}`, ms: tRede },
+          { status: 502, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      const json = JSON.parse(texto);
+      const linhas = Array.isArray(json) ? json : json?.data || [];
+      const porCampanha = {};
+      let comId = 0;
+      for (const l of linhas) {
+        const c = String(l.campaign ?? "(sem nome)");
+        porCampanha[c] = (porCampanha[c] || 0) + 1;
+        if (l.click_view_gclid) comId++;
+      }
+      return NextResponse.json(
+        {
+          dia,
+          linhas: linhas.length,
+          comIdentificador: comId,
+          bytes: texto.length,
+          msRede: tRede,
+          msTotal: Date.now() - t0,
+          porCampanha,
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    } catch (e) {
+      return NextResponse.json(
+        { erro: e?.name === "AbortError" ? "passou de 50 s" : String(e?.message || e), ms: Date.now() - t0 },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    } finally {
+      clearTimeout(timerC);
+    }
+  }
+
   // /api/dashboard/campanhas?visao=palavras | copys
   const visao = searchParams.get("visao");
   if (visao) {
