@@ -91,39 +91,72 @@ async function detectaColunas(client, tabela) {
     gclid: nomeDe(acha(["gclid"])),
     gbraid: nomeDe(acha(["gbraid"])),
     wbraid: nomeDe(acha(["wbraid"])),
+    id: nomeDe(acha(["id"])),
+    // jsonb de metadados: o click id pode estar lá dentro
+    metadata: (() => {
+      const m = acha(["metadata"]);
+      return m && /json/i.test(m.data_type) ? m.column_name : null;
+    })(),
   };
 }
 
+// A view de pagas tem gclid mesmo quando a tabela base não tem. Serve de
+// último recurso — mas só cobre cobrança PAGA.
+async function detectaView(client, view) {
+  const [schema, nome] = view.includes(".") ? view.split(".") : ["public", view];
+  const { rows } = await client.query(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = $1 AND table_name = $2`,
+    [schema.replace(/"/g, ""), nome.replace(/"/g, "")]
+  );
+  const tem = (c) => rows.some((r) => r.column_name === c);
+  if (!tem("id") || !tem("gclid")) return null;
+  return { view, gclid: "gclid", gbraid: tem("gbraid") ? "gbraid" : null, wbraid: tem("wbraid") ? "wbraid" : null };
+}
+
 // Dia LOCAL de Brasília respeitando o tipo da coluna (igual à rota de horas).
-export function exprLocal(col, tipo) {
-  const q = `"${col}"`;
+// `p` é o prefixo da tabela ("t." quando há join).
+export function exprLocal(col, tipo, p = "") {
+  const q = `${p}"${col}"`;
   if (/Br$/.test(col)) return q;
   if (/with time zone/i.test(tipo)) return `(${q} AT TIME ZONE '${TZ}')`;
   return `((${q} AT TIME ZONE 'UTC') AT TIME ZONE '${TZ}')`;
 }
 
-const exprProduto = (cols) =>
+const exprProduto = (cols, p = "") =>
   cols.produto
-    ? `COALESCE(NULLIF(btrim("${cols.produto}"::text), ''), 'sem produto')`
+    ? `COALESCE(NULLIF(btrim(${p}"${cols.produto}"::text), ''), 'sem produto')`
     : `'sem produto'::text`;
-const exprStatus = (cols) => `lower(btrim("${cols.status}"::text))`;
-const exprValor = (cols, divisor) =>
-  cols.valor ? `(COALESCE("${cols.valor}", 0)::numeric / ${divisor})` : `0::numeric`;
-const textoOuNulo = (col) => (col ? `NULLIF(btrim("${col}"::text), '')` : `NULL::text`);
+const exprStatus = (cols, p = "") => `lower(btrim(${p}"${cols.status}"::text))`;
+const exprValor = (cols, divisor, p = "") =>
+  cols.valor ? `(COALESCE(${p}"${cols.valor}", 0)::numeric / ${divisor})` : `0::numeric`;
+
+// Onde procurar um identificador de clique, em ordem: coluna da tabela base,
+// chave dentro do jsonb de metadados, coluna da view de pagas.
+export function exprClique(chave, cols, view) {
+  const fontes = [];
+  if (cols[chave]) fontes.push(`NULLIF(btrim(t."${cols[chave]}"::text), '')`);
+  if (cols.metadata) fontes.push(`NULLIF(btrim(t."${cols.metadata}"::jsonb ->> '${chave}'), '')`);
+  if (view?.[chave]) fontes.push(`NULLIF(btrim(v."${view[chave]}"::text), '')`);
+  return fontes.length ? `COALESCE(${fontes.join(", ")})` : `NULL::text`;
+}
 
 // Uma linha por cobrança criada no período, já sem os status ignorados.
 // $1 de, $2 ate, $3 status ignorados, $4 status pagos
-export function buildLinhasSql(tabela, cols, divisor = DIVISOR) {
-  const ts = exprLocal(cols.data, cols.dataTipo);
-  const st = exprStatus(cols);
+export function buildLinhasSql(tabela, cols, view = null, divisor = DIVISOR) {
+  const ts = exprLocal(cols.data, cols.dataTipo, "t.");
+  const st = exprStatus(cols, "t.");
+  const usaView = Boolean(view && cols.id);
+  const v = usaView ? view : null;
   return `
-    SELECT ${exprProduto(cols)}                    AS produto,
+    SELECT ${exprProduto(cols, "t.")}              AS produto,
            (${st} = ANY($4::text[]))               AS paga,
-           ${exprValor(cols, divisor)}             AS valor,
-           ${textoOuNulo(cols.gclid)}              AS gclid,
-           (${textoOuNulo(cols.gbraid)} IS NOT NULL
-             OR ${textoOuNulo(cols.wbraid)} IS NOT NULL) AS outro_clique
-      FROM ${tabela}
+           ${exprValor(cols, divisor, "t.")}       AS valor,
+           ${exprClique("gclid", cols, v)}         AS gclid,
+           (${exprClique("gbraid", cols, v)} IS NOT NULL
+             OR ${exprClique("wbraid", cols, v)} IS NOT NULL) AS outro_clique
+      FROM ${tabela} t
+      ${usaView ? `LEFT JOIN ${view.view} v ON v."id" = t."${cols.id}"` : ""}
      WHERE ${ts} >= $1::timestamp
        AND ${ts} <  ($2::timestamp + interval '1 day')
        AND NOT (${st} = ANY($3::text[]))`;
@@ -230,10 +263,14 @@ export function montaProdutos(linhas, mapa, anteriorLinhas) {
 
   let comGclid = 0;
   let localizados = 0;
+  let naoPagas = 0;
+  let naoPagasComGclid = 0;
   for (const l of linhas) {
     const origem = origemDe(l, mapa);
+    if (!l.paga) naoPagas++;
     if (l.gclid) {
       comGclid++;
+      if (!l.paga) naoPagasComGclid++;
       if (mapa && mapa.has(String(l.gclid))) localizados++;
     }
     soma(total, l);
@@ -367,6 +404,10 @@ export function montaProdutos(linhas, mapa, anteriorLinhas) {
       localizados,
       fracaoComGclid: total.criadas > 0 ? comGclid / total.criadas : null,
       fracaoLocalizada: comGclid > 0 ? localizados / comGclid : null,
+      // Se o click id só existe nas pagas, a conversão por campanha não vale:
+      // faltam justamente as cobranças que não converteram.
+      soPagasTemClique: comGclid > 0 && naoPagas > 0 && naoPagasComGclid === 0,
+      naoPagasComGclid,
     },
   };
 }
@@ -419,12 +460,19 @@ export async function GET(request) {
       );
     }
 
+    const view = await detectaView(
+      client,
+      process.env.DB_PAID_VIEW || "public.vw_transactions_paid"
+    ).catch(() => null);
+    const temClique = Boolean(cols.gclid || cols.metadata || (view && cols.id));
+
     // Cruzar com campanha custa um relatório de cliques por dia.
     const cruza =
-      Boolean(cols.gclid) && Boolean(process.env.WINDSOR_API_KEY) && nDias <= MAX_DIAS_CLIQUE;
-    if (!cols.gclid) {
+      temClique && Boolean(process.env.WINDSOR_API_KEY) && nDias <= MAX_DIAS_CLIQUE;
+    if (!temClique) {
       avisos.push(
-        `A tabela ${tabela} não tem coluna gclid — não dá para ligar a cobrança à campanha.`
+        `Não achei o click id (gclid) nem na tabela ${tabela}, nem nos metadados, nem na view ` +
+          `de pagas — não dá para ligar a cobrança à campanha.`
       );
     } else if (nDias > MAX_DIAS_CLIQUE) {
       avisos.push(
@@ -439,7 +487,7 @@ export async function GET(request) {
 
     const params = (p) => [p.de, p.ate, STATUS_IGNORA, STATUS_PAGOS];
     const [linhas, anterior, cliques] = await Promise.all([
-      client.query(buildLinhasSql(tabela, cols), params({ de, ate })),
+      client.query(buildLinhasSql(tabela, cols, view), params({ de, ate })),
       client.query(buildAnteriorSql(tabela, cols), params(antes)),
       cruza ? mapaDeCliques(diasClique, ctrl.signal) : Promise.resolve(null),
     ]);
@@ -453,6 +501,13 @@ export async function GET(request) {
     }
 
     const bloco = montaProdutos(linhas.rows, cliques ? cliques.mapa : null, anterior.rows);
+    if (bloco.cobertura.soPagasTemClique) {
+      avisos.push(
+        "O click id só existe nas cobranças PAGAS (as não pagas não guardam). Por isso a " +
+          "conversão por campanha não vale: aqui a campanha mostra de onde vieram as VENDAS de " +
+          "cada produto, não a taxa de conversão dela."
+      );
+    }
 
     // ?resumo=1 devolve só o topo de cada lista, sem os detalhamentos: serve
     // para conferir a rota sem baixar a matriz inteira.
@@ -472,7 +527,12 @@ export async function GET(request) {
           tabela,
           data: cols.data,
           produto: cols.produto,
-          gclid: Boolean(cols.gclid),
+          // de onde saiu o click id, sem expor mais do que isso
+          clique: [
+            cols.gclid && "coluna",
+            cols.metadata && "metadados",
+            view && cols.id && "view de pagas",
+          ].filter(Boolean),
         },
         avisos,
         geradoEm: new Date().toISOString(),
