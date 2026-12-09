@@ -155,6 +155,9 @@ export default function Page() {
         <Link className="aba" href="/campanhas">
           Campanhas
         </Link>
+        <Link className="aba" href="/produtos">
+          Produtos
+        </Link>
         <Link className="aba" href="/assinaturas">
           Assinaturas
         </Link>
