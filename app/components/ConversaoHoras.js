@@ -237,23 +237,40 @@ function HojeSection() {
   // alíquota do dia; custo fixo = o do dia dividido igualmente pelas 24 horas.
   // Sem essa resposta as três colunas ficam em "—", nunca com número inventado.
   const [fisco, setFisco] = useState(null);
+  const [fiscoFalhou, setFiscoFalhou] = useState(false);
+  const [fiscoTentativa, setFiscoTentativa] = useState(0);
   useEffect(() => {
     if (!diaMostrado) return;
     let vivo = true;
+    let timer = null;
     setFisco(null);
-    fetch(`/api/dashboard?from=${diaMostrado}&to=${diaMostrado}&comparar=0`)
-      .then((r) => r.json())
-      .then((j) => {
-        const t = j?.total;
-        if (vivo && t && Number.isFinite(t.taxRate)) {
-          setFisco({ aliquota: t.taxRate, fixoDia: Number(t.fixedCost) || 0 });
-        }
+    setFiscoFalhou(false);
+    // A rota principal é pesada e, na carga da página, disputa o banco com
+    // todas as outras seções: uma resposta sem alíquota acontece. Uma tentativa
+    // só deixava as três colunas vazias para sempre; agora ela insiste.
+    const esperas = [0, 4000, 10000, 20000, 40000];
+    const tenta = (i) => {
+      fetch(`/api/dashboard?from=${diaMostrado}&to=${diaMostrado}&comparar=0`, {
+        cache: "no-store",
       })
-      .catch(() => {});
+        .then((r) => r.json())
+        .then((j) => {
+          const t = j?.total;
+          if (!t || !Number.isFinite(t.taxRate)) throw new Error("sem alíquota");
+          if (vivo) setFisco({ aliquota: t.taxRate, fixoDia: Number(t.fixedCost) || 0 });
+        })
+        .catch(() => {
+          if (!vivo) return;
+          if (i + 1 < esperas.length) timer = setTimeout(() => tenta(i + 1), esperas[i + 1]);
+          else setFiscoFalhou(true);
+        });
+    };
+    tenta(0);
     return () => {
       vivo = false;
+      clearTimeout(timer);
     };
-  }, [diaMostrado]);
+  }, [diaMostrado, fiscoTentativa]);
   const fixoHora = fisco ? fisco.fixoDia / 24 : null;
   // Lucro da hora: só existe com custo fechado (take rate) e com o fisco em mãos.
   const liquido = (h) =>
@@ -408,7 +425,27 @@ function HojeSection() {
                   horas com gasto já fechado.
                 </>
               ) : (
-                <>Imposto, custo fixo e lucro líquido aparecem quando a alíquota do dia chegar.</>
+                <>
+                  {fiscoFalhou
+                    ? "Não consegui obter a alíquota de imposto do dia, então imposto, custo fixo e lucro líquido ficaram vazios. "
+                    : "Buscando a alíquota de imposto do dia para preencher imposto, custo fixo e lucro líquido… "}
+                  {fiscoFalhou && (
+                    <button
+                      onClick={() => setFiscoTentativa((n) => n + 1)}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        font: "inherit",
+                        color: RAMPA[4],
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      tentar de novo
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
