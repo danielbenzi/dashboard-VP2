@@ -245,17 +245,16 @@ function HojeSection() {
     let timer = null;
     setFisco(null);
     setFiscoFalhou(false);
-    // A rota principal é pesada e, na carga da página, disputa o banco com
-    // todas as outras seções: uma resposta sem alíquota acontece. Uma tentativa
-    // só deixava as três colunas vazias para sempre; agora ela insiste.
-    const esperas = [0, 4000, 10000, 20000, 40000];
+    // Na carga da página todas as seções consultam o banco juntas: uma falha
+    // acontece. Por isso a busca insiste em vez de desistir na primeira.
+    const esperas = [0, 2000, 5000, 12000, 30000];
     const tenta = (i) => {
-      fetch(`/api/dashboard?from=${diaMostrado}&to=${diaMostrado}&comparar=0`, {
-        cache: "no-store",
-      })
+      // ?fisco=1 devolve só alíquota e custo fixo do dia: uma consulta ao banco,
+      // sem a rota inteira (que chama o Google Ads e demorava a ponto de as
+      // colunas ficarem vazias por dezenas de segundos).
+      fetch(`/api/dashboard?fisco=1&dia=${diaMostrado}`, { cache: "no-store" })
         .then((r) => r.json())
-        .then((j) => {
-          const t = j?.total;
+        .then((t) => {
           if (!t || !Number.isFinite(t.taxRate)) throw new Error("sem alíquota");
           if (vivo) setFisco({ aliquota: t.taxRate, fixoDia: Number(t.fixedCost) || 0 });
         })

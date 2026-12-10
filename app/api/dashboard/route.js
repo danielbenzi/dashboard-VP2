@@ -2226,6 +2226,46 @@ function nivelDaBase(base, campo, saz) {
   return peso > 0 ? base.reduce((a, x) => a + x[campo], 0) / peso : 0;
 }
 
+// GET /api/dashboard?fisco=1&dia=AAAA-MM-DD
+async function handleFisco(searchParams) {
+  const semCache = { "Cache-Control": "no-store" };
+  const dia = searchParams.get("dia") || todayISO();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) {
+    return NextResponse.json({ erro: "dia inválido" }, { status: 400, headers: semCache });
+  }
+  if (REVENUE_SOURCE !== "db" || !IMPOSTO_ATIVO) {
+    return NextResponse.json(
+      { erro: "imposto indisponível: precisa de REVENUE_SOURCE=db e IMPOSTO_ATIVO." },
+      { status: 400, headers: semCache }
+    );
+  }
+  try {
+    const nomes = [process.env.GADS_ACCOUNT_PROCESSO || "Verifica Processo"];
+    // Uma semana para trás: se o dia pedido ainda não tem receita (madrugada),
+    // vale a alíquota do último dia que teve.
+    const imp = await fetchImpostos(addDaysISO(dia, -7), dia, nomes);
+    const comReceita = Object.values(imp.porDia)
+      .filter((c) => c.date <= dia && c.revenue > 0)
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+    const ref = comReceita[0] || null;
+    return NextResponse.json(
+      {
+        dia,
+        taxRate: ref ? ref.imposto / ref.revenue : null,
+        baseDaAliquota: ref ? ref.date : null,
+        regime: ref ? ref.regime : null,
+        fixedCost: custoFixoDoDia(dia),
+      },
+      { headers: semCache }
+    );
+  } catch (e) {
+    return NextResponse.json(
+      { erro: String(e?.message || e) },
+      { status: 500, headers: semCache }
+    );
+  }
+}
+
 // GET /api/dashboard?projecao=1
 // Projeção do fechamento do mês corrente. O imposto NÃO é extrapolado: ele é
 // recalculado sobre a receita projetada, porque o adicional de IRPJ é
@@ -2706,6 +2746,11 @@ export async function GET(request) {
 
   // /api/dashboard?mensal=1 — tabela mês a mês
   if (searchParams.get("mensal") === "1") return handleMensal(searchParams);
+
+  // /api/dashboard?fisco=1&dia=AAAA-MM-DD — só a alíquota efetiva e o custo
+  // fixo de um dia. Uma consulta ao banco, nenhuma chamada ao Google Ads: é o
+  // que a tabela hora a hora precisa, sem esperar a rota inteira.
+  if (searchParams.get("fisco") === "1") return handleFisco(searchParams);
 
   // /api/dashboard?projecao=1 — fechamento projetado do mês corrente
   if (searchParams.get("projecao") === "1") return handleProjecao(searchParams);
