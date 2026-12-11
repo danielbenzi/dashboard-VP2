@@ -18,12 +18,12 @@ const fmtPct = (v) =>
   v == null || !Number.isFinite(v) ? "—" : (v * 100).toFixed(1).replace(".", ",") + "%";
 const fmtDia = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
-const ROXO = "#a78bfa";
-const AZUL_ESCURO = "#256abf";
-const C_NOVAS = "#36d399";
-const C_SAIDAS = "#f87272";
-const C_EIXO = "#8b97ab";
-const C_GRADE = "#243044";
+const ROXO = "#7c3aed";
+const AZUL_ESCURO = "#2c318c";
+const C_NOVAS = "#0b8a4f";
+const C_SAIDAS = "#d12f2f";
+const C_EIXO = "#6b6d82";
+const C_GRADE = "#e3e8fa";
 
 // Se esta seção quebrar, quebra só ela — nunca o dashboard inteiro.
 class Isola extends Component {
@@ -149,7 +149,7 @@ function Movimento({ serie }) {
           return (
             <g key={p.date}>
               {hover === i && (
-                <rect x={pad.l + faixa * i} y={pad.t} width={faixa} height={ih} fill="rgba(255,255,255,0.05)" />
+                <rect x={pad.l + faixa * i} y={pad.t} width={faixa} height={ih} fill="rgba(44,49,140,0.06)" />
               )}
               {p.novas > 0 && (
                 <rect x={cx - largura - 1} y={y(p.novas)} width={largura} height={y(0) - y(p.novas)} rx="2" fill={C_NOVAS} />
@@ -301,7 +301,7 @@ function Conteudo() {
     borderRadius: 6,
     padding: "5px 8px",
     font: "inherit",
-    colorScheme: "dark",
+    colorScheme: "light",
   };
 
   const a = d?.agora;
@@ -461,7 +461,7 @@ function Conteudo() {
             {d.avisos?.length > 0 && (
               <div
                 style={{
-                  border: "1px solid rgba(237,161,0,0.35)",
+                  border: "1px solid rgba(180,83,9,0.35)",
                   borderRadius: 8,
                   padding: "8px 12px",
                   margin: "0 0 12px",

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Topo } from "./components/Topo";
 import { ConversaoHojeSection, ConversaoHistoricoSection } from "./components/ConversaoHoras";
 
 const BRL = new Intl.NumberFormat("pt-BR", {
@@ -150,21 +150,10 @@ export default function Page() {
 
   return (
     <div className="wrap">
-      <nav className="abas">
-        <span className="aba ativa">Visão geral</span>
-        <Link className="aba" href="/campanhas">
-          Campanhas
-        </Link>
-        <Link className="aba" href="/produtos">
-          Produtos
-        </Link>
-        <Link className="aba" href="/assinaturas">
-          Assinaturas
-        </Link>
-      </nav>
+      <Topo ativa="/" />
       <div className="topbar">
         <div className="title">
-          <h1>Verifica Processo</h1>
+          <h1>Visão geral</h1>
           <p>
             Gasto, transações, CPA, ROAS e receita paga · Google Ads + AbacatePay
             + PushinPay + Stripe
@@ -237,7 +226,7 @@ export default function Page() {
       {data && (
         <>
           <MetaSection />
-          <Section brand={data.total} color="#c9d4e8" title="Total" />
+          <Section brand={data.total} color="#2c318c" title="Total" />
           <ProjecaoSection />
           <ConversaoHojeSection />
           <ConversaoHistoricoSection />
@@ -735,7 +724,7 @@ function MonthlySection() {
   return (
     <>
       <div className="section-title">
-        <span className="dot" style={{ background: "#c9d4e8" }} />
+        <span className="dot" style={{ background: "#2c318c" }} />
         Mês a mês
       </div>
 
@@ -1210,10 +1199,10 @@ function DayTable({ series, title, comImposto }) {
   );
 }
 
-const C_SPEND = "#5b9dff";
-const C_REVENUE = "#36d399";
-const C_CPA = "#fbbd23";
-const C_ROAS = "#a78bfa";
+const C_SPEND = "#2c318c";
+const C_REVENUE = "#0b8a4f";
+const C_CPA = "#c2700a";
+const C_ROAS = "#7c3aed";
 
 function ChartCard({ series, title }) {
   const [hover, setHover] = useState(null);
@@ -1310,13 +1299,13 @@ function ChartCard({ series, title }) {
               x2={W - pad.r}
               y1={y(g)}
               y2={y(g)}
-              stroke="#243044"
+              stroke="#e3e8fa"
               strokeWidth="1"
             />
             <text
               x={pad.l - 8}
               y={y(g) + 4}
-              fill="#8b97ab"
+              fill="#6b6d82"
               fontSize="11"
               textAnchor="end"
             >
@@ -1325,7 +1314,7 @@ function ChartCard({ series, title }) {
             <text
               x={W - pad.r + 8}
               y={y(g) + 4}
-              fill="#8b97ab"
+              fill="#6b6d82"
               fontSize="11"
               textAnchor="start"
             >
@@ -1383,7 +1372,7 @@ function ChartCard({ series, title }) {
               key={i}
               x={x(i)}
               y={H - 8}
-              fill="#8b97ab"
+              fill="#6b6d82"
               fontSize="10"
               textAnchor="middle"
             >

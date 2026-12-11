@@ -2,7 +2,7 @@
 //
 // Página própria de venda e conversão por produto: /produtos
 
-import Link from "next/link";
+import { Topo } from "../components/Topo";
 import { ProdutosSection } from "../components/Produtos";
 
 export const metadata = {
@@ -12,18 +12,7 @@ export const metadata = {
 export default function ProdutosPage() {
   return (
     <div className="wrap">
-      <nav className="abas">
-        <Link className="aba" href="/">
-          Visão geral
-        </Link>
-        <Link className="aba" href="/campanhas">
-          Campanhas
-        </Link>
-        <span className="aba ativa">Produtos</span>
-        <Link className="aba" href="/assinaturas">
-          Assinaturas
-        </Link>
-      </nav>
+      <Topo ativa="/produtos" />
       <div className="topbar">
         <div className="title">
           <h1>Produtos</h1>
