@@ -2,7 +2,7 @@
 //
 // Página própria da aba Campanhas: /campanhas
 
-import Link from "next/link";
+import { Topo } from "../components/Topo";
 import { CampanhasSection } from "../components/Campanhas";
 
 export const metadata = {
@@ -12,18 +12,7 @@ export const metadata = {
 export default function CampanhasPage() {
   return (
     <div className="wrap">
-      <nav className="abas">
-        <Link className="aba" href="/">
-          Visão geral
-        </Link>
-        <span className="aba ativa">Campanhas</span>
-        <Link className="aba" href="/produtos">
-          Produtos
-        </Link>
-        <Link className="aba" href="/assinaturas">
-          Assinaturas
-        </Link>
-      </nav>
+      <Topo ativa="/campanhas" />
       <div className="topbar">
         <div className="title">
           <h1>Campanhas</h1>

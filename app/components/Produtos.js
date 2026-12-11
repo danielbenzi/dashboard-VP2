@@ -26,7 +26,7 @@ const fmtVendas = (v) =>
 const corSinal = (v, limiar = 0) =>
   !ok(v) || Math.abs(v) <= limiar ? undefined : v > 0 ? "var(--green)" : "var(--red)";
 
-const AZUL_ESCURO = "#256abf";
+const AZUL_ESCURO = "#2c318c";
 
 // Se esta seção quebrar, quebra só ela — nunca o dashboard inteiro.
 class Isola extends Component {
@@ -114,7 +114,7 @@ function BarraConv({ valor, referencia }) {
             width: `${Math.min(100, valor * 100)}%`,
             height: "100%",
             borderRadius: 4,
-            background: pior ? "var(--red)" : "#6da7ec",
+            background: pior ? "var(--red)" : "#5b7cfa",
           }}
         />
         {ok(referencia) && (
@@ -306,7 +306,7 @@ function Conteudo() {
     borderRadius: 6,
     padding: "5px 8px",
     font: "inherit",
-    colorScheme: "dark",
+    colorScheme: "light",
   };
 
   const t = d?.total;
@@ -483,7 +483,7 @@ function Conteudo() {
             {d.avisos?.length > 0 && (
               <div
                 style={{
-                  border: "1px solid rgba(237,161,0,0.35)",
+                  border: "1px solid rgba(180,83,9,0.35)",
                   borderRadius: 8,
                   padding: "8px 12px",
                   margin: "0 0 12px",

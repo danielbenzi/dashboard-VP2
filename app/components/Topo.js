@@ -1,0 +1,37 @@
+// app/components/Topo.js
+//
+// Logo da marca e abas de navegação, iguais nas quatro páginas.
+
+import Link from "next/link";
+
+const ABAS = [
+  { href: "/", rot: "Visão geral" },
+  { href: "/campanhas", rot: "Campanhas" },
+  { href: "/produtos", rot: "Produtos" },
+  { href: "/assinaturas", rot: "Assinaturas" },
+];
+
+export function Topo({ ativa }) {
+  return (
+    <>
+      <div className="marca">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo-verifica-processo.svg" alt="Verifica Processo" />
+        <span>Dashboard</span>
+      </div>
+      <nav className="abas">
+        {ABAS.map((a) =>
+          a.href === ativa ? (
+            <span key={a.href} className="aba ativa">
+              {a.rot}
+            </span>
+          ) : (
+            <Link key={a.href} className="aba" href={a.href}>
+              {a.rot}
+            </Link>
+          )
+        )}
+      </nav>
+    </>
+  );
+}

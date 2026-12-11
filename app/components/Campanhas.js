@@ -17,8 +17,8 @@ const fmtPct = (v) =>
   v == null || !Number.isFinite(v) ? "—" : (v * 100).toFixed(1).replace(".", ",") + "%";
 const fmtRoas = (v) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(2) + "x");
 
-const AZUL = "#3987e5";
-const AZUL_ESCURO = "#256abf";
+const AZUL = "#5b7cfa";
+const AZUL_ESCURO = "#2c318c";
 
 // Se esta seção quebrar, quebra só ela — nunca o dashboard inteiro.
 class Isola extends Component {
@@ -59,7 +59,7 @@ function Botao({ ativo, children, ...resto }) {
       style={{
         padding: "6px 12px",
         borderRadius: 6,
-        border: "1px solid var(--border, rgba(255,255,255,0.12))",
+        border: "1px solid var(--border, rgba(44,49,140,0.18))",
         background: ativo ? AZUL_ESCURO : "transparent",
         color: ativo ? "#fff" : "var(--muted)",
         cursor: "pointer",
@@ -97,10 +97,10 @@ function Delta({ atual, anterior, melhorQuando }) {
   );
 }
 
-const C_GASTO = "#5b9dff";
-const C_RECEITA = "#36d399";
-const C_EIXO = "#8b97ab";
-const C_GRADE = "#243044";
+const C_GASTO = "#2c318c";
+const C_RECEITA = "#0b8a4f";
+const C_EIXO = "#6b6d82";
+const C_GRADE = "#e3e8fa";
 const fmtDia = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const fmtEixo = (v) => (v >= 1000 ? (v / 1000).toFixed(1).replace(".", ",") + "k" : String(Math.round(v)));
 
@@ -661,7 +661,7 @@ function Conteudo() {
     borderRadius: 6,
     padding: "5px 8px",
     font: "inherit",
-    colorScheme: "dark",
+    colorScheme: "light",
   };
 
   const alvo = d?.roasAlvo ?? 1.4;
@@ -785,7 +785,7 @@ function Conteudo() {
             {d.avisos?.length > 0 && (
               <div
                 style={{
-                  border: "1px solid rgba(237,161,0,0.35)",
+                  border: "1px solid rgba(180,83,9,0.35)",
                   borderRadius: 8,
                   padding: "8px 12px",
                   margin: "0 0 12px",

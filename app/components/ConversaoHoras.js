@@ -52,7 +52,9 @@ const hhmm = (h) => String(h).padStart(2, "0") + "h";
 // Rampa sequencial de UM tom, clara = melhor. Validada contra o fundo escuro:
 // luminosidade monotônica, degraus separados, degrau mais escuro ainda visível
 // contra a superfície (2,17:1). Um tom só resolve daltonismo de graça.
-const RAMPA = ["#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4"];
+// Fundo claro: do azul mais claro (pouco) ao índigo da marca (muito).
+const RAMPA = ["#dfe5ff", "#b4c1fb", "#8092f0", "#4f5fd0", "#2c318c"];
+const MARCA = "#2c318c";
 // Abaixo desse volume a célula não ganha cor: 2 de 2 pagas é 100% e não quer
 // dizer nada. Fica hachurada e sai do cálculo das faixas.
 const VOLUME_MINIMO = 5;
@@ -157,7 +159,7 @@ function Avisos({ d }) {
   return (
     <div
       style={{
-        border: "1px solid rgba(237,161,0,0.35)",
+        border: "1px solid rgba(180,83,9,0.35)",
         borderRadius: 8,
         padding: "8px 12px",
         margin: "0 0 12px",
@@ -747,8 +749,8 @@ function HistoricoSection() {
               style={{
                 padding: "6px 12px",
                 borderRadius: 6,
-                border: "1px solid var(--border, rgba(255,255,255,0.12))",
-                background: aba === k ? RAMPA[1] : "transparent",
+                border: "1px solid var(--border, rgba(44,49,140,0.18))",
+                background: aba === k ? MARCA : "transparent",
                 color: aba === k ? "#fff" : "var(--muted)",
                 cursor: "pointer",
                 font: "inherit",
@@ -786,11 +788,11 @@ function HistoricoSection() {
                   style={{
                     padding: "3px 10px",
                     borderRadius: 5,
-                    border: "1px solid var(--border, rgba(255,255,255,0.12))",
-                    background: metrica === k ? RAMPA[2] : "transparent",
+                    border: "1px solid var(--border, rgba(44,49,140,0.18))",
+                    background: metrica === k ? MARCA : "transparent",
                     color:
                       k === "roas" && semCusto
-                        ? "rgba(255,255,255,0.25)"
+                        ? "rgba(31,31,31,0.3)"
                         : metrica === k
                         ? "#fff"
                         : "var(--muted)",
@@ -886,7 +888,7 @@ function HistoricoSection() {
                                     ? "1px dashed var(--muted)"
                                     : cor
                                     ? "none"
-                                    : "1px solid rgba(255,255,255,0.07)",
+                                    : "1px solid rgba(44,49,140,0.12)",
                                 }}
                               />
                             </td>
