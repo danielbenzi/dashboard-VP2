@@ -454,66 +454,41 @@ export async function GET(request) {
     await client.connect();
 
     // ?debug=canais — onde a origem da venda (e-mail, WhatsApp…) está gravada.
-    // Devolve só NOMES de coluna e de chave dos metadados, e, apenas para
-    // chaves com nome de canal (utm, source, origem, canal…), os rótulos mais
-    // comuns com contagem. Nenhum dado de cliente: chaves com nome de e-mail,
-    // telefone, documento ou id nunca têm valor lido.
+    // Lista FECHADA de campos de canal: só esses têm rótulos lidos. Nenhum
+    // outro valor de metadado sai daqui.
     if (searchParams.get("debug") === "canais") {
-      const [sc, nm] = tabela.includes(".") ? tabela.split(".") : ["public", tabela];
-      const colunas = (
+      const janela = `"createdAt" >= now() - interval '30 days' AND jsonb_typeof("metadata"::jsonb) = 'object'`;
+      // subchaves de `attribution` (só os nomes)
+      const subchaves = (
         await client.query(
-          `SELECT column_name, data_type FROM information_schema.columns
-            WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`,
-          [sc.replace(/"/g, ""), nm.replace(/"/g, "")]
+          `SELECT k AS chave, count(*)::int AS linhas
+             FROM ${tabela} t, LATERAL jsonb_object_keys(
+               CASE WHEN jsonb_typeof(t."metadata"::jsonb -> 'attribution') = 'object'
+                    THEN t."metadata"::jsonb -> 'attribution' ELSE '{}'::jsonb END) k
+            WHERE t.${janela.replaceAll('"createdAt"', 't."createdAt"').replaceAll('"metadata"', 't."metadata"')}
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 60`
         )
       ).rows;
-      const meta = colunas.find((c) => c.column_name === "metadata" && /json/i.test(c.data_type));
-      const criacao = colunas.find((c) => /^createdAt$|^created_at$/i.test(c.column_name));
-      const CANAL = /utm|source|origem|origin|canal|channel|medium|ref|campanha|campaign|via|from/i;
-      const PESSOAL = /mail|phone|fone|whats|cpf|cnpj|doc|name|nome|id$|_id|token|key|ip|address|endereco/i;
-      let chaves = null;
+      const PERMITIDOS = [
+        ["source", `"metadata"::jsonb ->> 'source'`],
+        ["checkout_source", `"metadata"::jsonb ->> 'checkout_source'`],
+        ["marketing_offer_id (preenchido?)", `CASE WHEN "metadata"::jsonb ? 'marketing_offer_id' THEN 'sim' END`],
+        ...["utm_source", "utm_medium", "utm_campaign", "source", "medium", "channel", "campaign"].map((k) => [
+          `attribution.${k}`,
+          `"metadata"::jsonb -> 'attribution' ->> '${k}'`,
+        ]),
+      ];
       const rotulos = {};
-      if (meta && criacao) {
-        const janela = `t."${criacao.column_name}" >= now() - interval '30 days'`;
-        const obj = `CASE WHEN jsonb_typeof(t."metadata"::jsonb) = 'object' THEN t."metadata"::jsonb ELSE '{}'::jsonb END`;
-        chaves = (
+      for (const [nome, expr] of PERMITIDOS) {
+        rotulos[nome] = (
           await client.query(
-            `SELECT k AS chave, count(*)::int AS linhas
-               FROM ${tabela} t, LATERAL jsonb_object_keys(${obj}) k
-              WHERE ${janela} GROUP BY 1 ORDER BY 2 DESC LIMIT 100`
-          )
-        ).rows;
-        for (const { chave } of chaves) {
-          if (!CANAL.test(chave) || PESSOAL.test(chave)) continue;
-          rotulos[chave] = (
-            await client.query(
-              `SELECT left(t."metadata"::jsonb ->> $1, 40) AS valor, count(*)::int AS linhas
-                 FROM ${tabela} t
-                WHERE ${janela} AND jsonb_typeof(t."metadata"::jsonb) = 'object'
-                  AND t."metadata"::jsonb ? $1
-                GROUP BY 1 ORDER BY 2 DESC LIMIT 15`,
-              [chave]
-            )
-          ).rows;
-        }
-      }
-      // colunas de texto com nome de canal: só os rótulos mais comuns
-      for (const c of colunas) {
-        if (!CANAL.test(c.column_name) || PESSOAL.test(c.column_name) || !/char|text/i.test(c.data_type)) continue;
-        if (!criacao) break;
-        rotulos[`coluna:${c.column_name}`] = (
-          await client.query(
-            `SELECT left("${c.column_name}"::text, 40) AS valor, count(*)::int AS linhas
-               FROM ${tabela}
-              WHERE "${criacao.column_name}" >= now() - interval '30 days'
-              GROUP BY 1 ORDER BY 2 DESC LIMIT 15`
+            `SELECT left(${expr}, 40) AS valor, count(*)::int AS linhas
+               FROM ${tabela} WHERE ${janela} AND ${expr} IS NOT NULL
+              GROUP BY 1 ORDER BY 2 DESC LIMIT 20`
           )
         ).rows;
       }
-      return NextResponse.json(
-        { tabela, colunas: colunas.map((c) => c.column_name), chavesMetadados: chaves, rotulos },
-        { headers: semCache }
-      );
+      return NextResponse.json({ subchavesAttribution: subchaves, rotulos }, { headers: semCache });
     }
 
     const cols = await detectaColunas(client, tabela);
