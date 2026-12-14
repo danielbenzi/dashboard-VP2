@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Topo } from "./components/Topo";
 import { useAutoRefresh } from "./components/useAutoRefresh";
+import { CanaisSection } from "./components/Canais";
 import { ConversaoHojeSection, ConversaoHistoricoSection } from "./components/ConversaoHoras";
 
 const BRL = new Intl.NumberFormat("pt-BR", {
@@ -239,6 +240,7 @@ export default function Page() {
         <>
           <MetaSection tick={tick} />
           <Section brand={data.total} color="#2c318c" title="Total" />
+          <CanaisSection de={data.period?.from} ate={data.period?.to} tick={tick} />
           <ProjecaoSection tick={tick} />
           <ConversaoHojeSection />
           <ConversaoHistoricoSection />

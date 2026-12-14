@@ -453,60 +453,6 @@ export async function GET(request) {
   try {
     await client.connect();
 
-    // ?debug=canais — onde a origem da venda (e-mail, WhatsApp…) está gravada.
-    // Lista FECHADA de campos de canal: só esses têm rótulos lidos. Nenhum
-    // outro valor de metadado sai daqui.
-    if (searchParams.get("debug") === "canais") {
-      const janela = `"createdAt" >= now() - interval '30 days' AND jsonb_typeof("metadata"::jsonb) = 'object'`;
-      // subchaves de `attribution` (só os nomes)
-      const subchaves = (
-        await client.query(
-          `SELECT k AS chave, count(*)::int AS linhas
-             FROM ${tabela} t, LATERAL jsonb_object_keys(
-               CASE WHEN jsonb_typeof(t."metadata"::jsonb -> 'attribution') = 'object'
-                    THEN t."metadata"::jsonb -> 'attribution' ELSE '{}'::jsonb END) k
-            WHERE ${janela.replaceAll('"createdAt"', 't."createdAt"').replaceAll('"metadata"', 't."metadata"')}
-            GROUP BY 1 ORDER BY 2 DESC LIMIT 60`
-        )
-      ).rows;
-      const PERMITIDOS = [
-        ["source", `"metadata"::jsonb ->> 'source'`],
-        ["checkout_source", `"metadata"::jsonb ->> 'checkout_source'`],
-        ["marketing_offer_id (preenchido?)", `CASE WHEN "metadata"::jsonb ? 'marketing_offer_id' THEN 'sim' END`],
-        ...["utm_source", "utm_medium", "utm_campaign", "source", "medium", "campaign"].map((k) => [
-          `attribution.utm.${k}`,
-          `"metadata"::jsonb -> 'attribution' -> 'utm' ->> '${k}'`,
-        ]),
-        ["attribution.utm (tipo)", `jsonb_typeof("metadata"::jsonb -> 'attribution' -> 'utm')`],
-      ];
-      const rotulos = {};
-      for (const [nome, expr] of PERMITIDOS) {
-        rotulos[nome] = (
-          await client.query(
-            `SELECT left(${expr}, 40) AS valor, count(*)::int AS linhas
-               FROM ${tabela} WHERE ${janela} AND ${expr} IS NOT NULL
-              GROUP BY 1 ORDER BY 2 DESC LIMIT 20`
-          )
-        ).rows;
-      }
-      // nomes das subchaves de attribution.utm (sem valor)
-      const subchavesUtm = (
-        await client.query(
-          `SELECT k AS chave, count(*)::int AS linhas
-             FROM ${tabela} t, LATERAL jsonb_object_keys(
-               CASE WHEN jsonb_typeof(t."metadata"::jsonb -> 'attribution' -> 'utm') = 'object'
-                    THEN t."metadata"::jsonb -> 'attribution' -> 'utm' ELSE '{}'::jsonb END) k
-            WHERE t."createdAt" >= now() - interval '30 days'
-              AND jsonb_typeof(t."metadata"::jsonb) = 'object'
-            GROUP BY 1 ORDER BY 2 DESC LIMIT 40`
-        )
-      ).rows;
-      return NextResponse.json(
-        { subchavesAttribution: subchaves, subchavesUtm, rotulos },
-        { headers: semCache }
-      );
-    }
-
     const cols = await detectaColunas(client, tabela);
     if (!cols.produto) {
       avisos.push(
