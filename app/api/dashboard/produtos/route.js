@@ -473,10 +473,11 @@ export async function GET(request) {
         ["source", `"metadata"::jsonb ->> 'source'`],
         ["checkout_source", `"metadata"::jsonb ->> 'checkout_source'`],
         ["marketing_offer_id (preenchido?)", `CASE WHEN "metadata"::jsonb ? 'marketing_offer_id' THEN 'sim' END`],
-        ...["utm_source", "utm_medium", "utm_campaign", "source", "medium", "channel", "campaign"].map((k) => [
-          `attribution.${k}`,
-          `"metadata"::jsonb -> 'attribution' ->> '${k}'`,
+        ...["utm_source", "utm_medium", "utm_campaign", "source", "medium", "campaign"].map((k) => [
+          `attribution.utm.${k}`,
+          `"metadata"::jsonb -> 'attribution' -> 'utm' ->> '${k}'`,
         ]),
+        ["attribution.utm (tipo)", `jsonb_typeof("metadata"::jsonb -> 'attribution' -> 'utm')`],
       ];
       const rotulos = {};
       for (const [nome, expr] of PERMITIDOS) {
@@ -488,7 +489,22 @@ export async function GET(request) {
           )
         ).rows;
       }
-      return NextResponse.json({ subchavesAttribution: subchaves, rotulos }, { headers: semCache });
+      // nomes das subchaves de attribution.utm (sem valor)
+      const subchavesUtm = (
+        await client.query(
+          `SELECT k AS chave, count(*)::int AS linhas
+             FROM ${tabela} t, LATERAL jsonb_object_keys(
+               CASE WHEN jsonb_typeof(t."metadata"::jsonb -> 'attribution' -> 'utm') = 'object'
+                    THEN t."metadata"::jsonb -> 'attribution' -> 'utm' ELSE '{}'::jsonb END) k
+            WHERE t."createdAt" >= now() - interval '30 days'
+              AND jsonb_typeof(t."metadata"::jsonb) = 'object'
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 40`
+        )
+      ).rows;
+      return NextResponse.json(
+        { subchavesAttribution: subchaves, subchavesUtm, rotulos },
+        { headers: semCache }
+      );
     }
 
     const cols = await detectaColunas(client, tabela);
