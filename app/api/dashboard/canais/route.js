@@ -63,6 +63,8 @@ export function buildCanaisSql(tabela = "public.transactions", divisor = DIVISOR
         ELSE 'Sem origem'
       END                                                                AS canal,
       NULLIF(btrim(${m} -> 'attribution' -> 'utm' ->> 'campaign'), '')    AS campanha,
+      -- WhatsApp não manda UTM de campanha: o identificador é o da oferta
+      NULLIF(btrim(COALESCE(${m} ->> 'marketing_offer_id', '')), '')      AS oferta,
       NULLIF(btrim(${utm("source")}), '')                                AS fonte,
       COALESCE(NULLIF(btrim("productName"::text), ''), 'sem produto')    AS produto,
       (${st} = ANY($4::text[]))                                          AS paga,
@@ -94,7 +96,8 @@ const fecha = (o) => ({
 // esses ficam agrupados, porque o detalhe por campanha do Google já está na
 // página de Campanhas.
 const rotuloCampanha = (canal, l) => {
-  if (canal === "WhatsApp") return l.campanha || "oferta via WhatsApp";
+  if (canal === "WhatsApp")
+    return l.campanha || (l.oferta ? `oferta ${String(l.oferta).slice(0, 8)}` : "oferta sem código");
   if (canal === "E-mail") return l.campanha || "(sem nome de campanha)";
   if (canal === "Outros") return l.fonte || "(sem fonte)";
   return null;
