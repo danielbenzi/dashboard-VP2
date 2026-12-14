@@ -96,8 +96,10 @@ const fecha = (o) => ({
 // esses ficam agrupados, porque o detalhe por campanha do Google já está na
 // página de Campanhas.
 const rotuloCampanha = (canal, l) => {
-  if (canal === "WhatsApp")
-    return l.campanha || (l.oferta ? `oferta ${String(l.oferta).slice(0, 8)}` : "oferta sem código");
+  // WhatsApp: o código da oferta é único por envio (uma pessoa), não por
+  // campanha, então não agrupa nada. Só há campanha se o link vier com UTM;
+  // sem ela, a oferta é identificada pelo produto oferecido.
+  if (canal === "WhatsApp") return l.campanha || null;
   if (canal === "E-mail") return l.campanha || "(sem nome de campanha)";
   if (canal === "Outros") return l.fonte || "(sem fonte)";
   return null;

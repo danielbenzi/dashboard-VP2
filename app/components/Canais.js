@@ -237,12 +237,14 @@ function Conteudo({ de, ate, tick }) {
                   ? "Por fonte"
                   : canal === "E-mail"
                   ? "Por campanha de e-mail"
-                  : canal === "WhatsApp"
-                  ? "Por campanha (código da oferta)"
                   : "Por campanha",
               linhas: detalhe.campanhas,
             },
-            { titulo: "Por produto", linhas: detalhe.produtos },
+            {
+              // sem UTM de campanha, no WhatsApp o produto é a própria oferta
+              titulo: canal === "WhatsApp" && !comCampanha ? "Por oferta (produto oferecido)" : "Por produto",
+              linhas: detalhe.produtos,
+            },
           ].filter(Boolean);
           return (
             <div key={canal} style={{ marginTop: 20 }}>
