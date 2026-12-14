@@ -87,7 +87,9 @@ const CORES = {
 function Conteudo({ de, ate, tick }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
-  const [aberto, setAberto] = useState("E-mail");
+  // E-mail e WhatsApp ficam sempre abertos; clicar num dos outros canais
+  // acrescenta o detalhe dele embaixo.
+  const [aberto, setAberto] = useState(null);
 
   useEffect(() => {
     if (!de || !ate) return;
@@ -132,7 +134,7 @@ function Conteudo({ de, ate, tick }) {
   }
 
   const por = Object.fromEntries(d.canais.map((c) => [c.canal, c]));
-  const detalhe = por[aberto];
+  const abertos = ["E-mail", "WhatsApp", ...(aberto && !["E-mail", "WhatsApp"].includes(aberto) ? [aberto] : [])];
 
   return (
     <>
@@ -174,13 +176,13 @@ function Conteudo({ de, ate, tick }) {
                   <td>
                     <button
                       type="button"
-                      onClick={() => setAberto(c.canal)}
-                      aria-pressed={aberto === c.canal}
+                      onClick={() => setAberto(aberto === c.canal ? null : c.canal)}
+                      aria-pressed={abertos.includes(c.canal)}
                       style={{
                         all: "unset",
                         cursor: "pointer",
                         color: "var(--text)",
-                        fontWeight: aberto === c.canal ? 600 : 400,
+                        fontWeight: abertos.includes(c.canal) ? 600 : 400,
                       }}
                     >
                       <span
@@ -224,58 +226,85 @@ function Conteudo({ de, ate, tick }) {
           </table>
         </div>
 
-        {detalhe && (
-          <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", marginTop: 16 }}>
-            {[
-              detalhe.campanhas.length > 0 && {
-                titulo:
-                  aberto === "Outros" ? "Por fonte" : aberto === "E-mail" ? "Por campanha de e-mail" : "Por campanha",
-                linhas: detalhe.campanhas,
-              },
-              { titulo: "Por produto", linhas: detalhe.produtos },
-            ]
-              .filter(Boolean)
-              .map((bloco) => (
-                <Fragment key={bloco.titulo}>
-                  <div>
-                    <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 6 }}>
-                      {aberto} · {bloco.titulo}
-                    </div>
-                    {bloco.linhas.length === 0 ? (
-                      <div className="legend">Nenhuma cobrança deste canal no período.</div>
-                    ) : (
-                      <div className="table-scroll">
-                        <table className="day-table">
-                          <thead>
-                            <tr>
-                              <th>{bloco.titulo.replace("Por ", "")}</th>
-                              <th>Criadas</th>
-                              <th>Vendas</th>
-                              <th>Conversão</th>
-                              <th>Receita</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {bloco.linhas.slice(0, 15).map((x) => (
-                              <tr key={x.nome}>
-                                <td style={{ color: "var(--text)", whiteSpace: "normal", overflowWrap: "anywhere" }}>
-                                  {x.nome.replaceAll("_", " ")}
-                                </td>
-                                <td>{fmtNum(x.criadas)}</td>
-                                <td>{fmtNum(x.pagas)}</td>
-                                <td>{fmtPct(x.conversao)}</td>
-                                <td>{fmtMoney(x.receita)}</td>
+        {abertos.map((canal) => {
+          const detalhe = por[canal];
+          if (!detalhe) return null;
+          const comCampanha = detalhe.campanhas.length > 0;
+          const blocos = [
+            comCampanha && {
+              titulo:
+                canal === "Outros"
+                  ? "Por fonte"
+                  : canal === "E-mail"
+                  ? "Por campanha de e-mail"
+                  : canal === "WhatsApp"
+                  ? "Por campanha (código da oferta)"
+                  : "Por campanha",
+              linhas: detalhe.campanhas,
+            },
+            { titulo: "Por produto", linhas: detalhe.produtos },
+          ].filter(Boolean);
+          return (
+            <div key={canal} style={{ marginTop: 20 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontWeight: 600,
+                  marginBottom: 8,
+                  paddingTop: 12,
+                  borderTop: "1px solid var(--border)",
+                }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: 4, background: CORES[canal], display: "inline-block" }} />
+                {canal}
+                <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: 12.5 }}>
+                  · {fmtNum(detalhe.pagas)} venda(s) de {fmtNum(detalhe.criadas)} · {fmtMoney(detalhe.receita)}
+                </span>
+              </div>
+              <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))" }}>
+                {blocos.map((bloco) => (
+                  <Fragment key={bloco.titulo}>
+                    <div>
+                      <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 6 }}>{bloco.titulo}</div>
+                      {bloco.linhas.length === 0 ? (
+                        <div className="legend">Nenhuma cobrança deste canal no período.</div>
+                      ) : (
+                        <div className="table-scroll">
+                          <table className="day-table">
+                            <thead>
+                              <tr>
+                                <th>{bloco.titulo.replace("Por ", "")}</th>
+                                <th>Criadas</th>
+                                <th>Vendas</th>
+                                <th>Conversão</th>
+                                <th>Receita</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                </Fragment>
-              ))}
-          </div>
-        )}
+                            </thead>
+                            <tbody>
+                              {bloco.linhas.slice(0, 15).map((x) => (
+                                <tr key={x.nome}>
+                                  <td style={{ color: "var(--text)", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                                    {x.nome.replaceAll("_", " ")}
+                                  </td>
+                                  <td>{fmtNum(x.criadas)}</td>
+                                  <td>{fmtNum(x.pagas)}</td>
+                                  <td>{fmtPct(x.conversao)}</td>
+                                  <td>{fmtMoney(x.receita)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </>
   );
