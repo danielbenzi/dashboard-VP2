@@ -9,6 +9,7 @@
 // Monta sozinha o próprio fetch em /api/dashboard/produtos.
 
 import { Component, Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useAutoRefresh } from "./useAutoRefresh";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const NUM = new Intl.NumberFormat("pt-BR");
@@ -290,6 +291,9 @@ function Conteudo() {
   useEffect(() => {
     busca();
   }, [busca]);
+
+  // a cada 15 minutos, sozinho; o botão "atualizar" fica para a pressa
+  useAutoRefresh(busca);
 
   useEffect(() => {
     if (d?.periodo) {
@@ -644,6 +648,8 @@ function Conteudo() {
                     minute: "2-digit",
                   })
                 : "—"}
+              {" "}
+              · atualiza sozinho a cada 15 min
             </div>
           </>
         )}

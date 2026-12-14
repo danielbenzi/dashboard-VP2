@@ -9,6 +9,7 @@
 // Monta sozinha o próprio fetch em /api/dashboard/assinaturas.
 
 import { Component, useCallback, useEffect, useState } from "react";
+import { useAutoRefresh } from "./useAutoRefresh";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const NUM = new Intl.NumberFormat("pt-BR");
@@ -284,6 +285,9 @@ function Conteudo() {
   useEffect(() => {
     busca();
   }, [busca]);
+
+  // a cada 15 minutos, sozinho; o botão "atualizar" fica para a pressa
+  useAutoRefresh(busca);
 
   // Os campos de data acompanham o período que a API de fato devolveu.
   useEffect(() => {
@@ -571,6 +575,8 @@ function Conteudo() {
                     minute: "2-digit",
                   })
                 : "—"}
+              {" "}
+              · atualiza sozinho a cada 15 min
             </div>
           </div>
         </>
