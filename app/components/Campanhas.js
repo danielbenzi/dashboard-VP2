@@ -8,6 +8,7 @@
 // Monta sozinha o próprio fetch em /api/dashboard/campanhas.
 
 import { Component, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAutoRefresh } from "./useAutoRefresh";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const NUM = new Intl.NumberFormat("pt-BR");
@@ -470,7 +471,8 @@ function Linhas({ linhas, rotulo, alvo, chaveId, total, aliquota, expansivel, de
 
 // Palavra-chave e copy: buscadas só quando a aba abre, e de novo quando o
 // período muda.
-function Detalhado({ visao, qs, alvo, aliquota }) {
+// `tick` muda quando a página se atualiza: aqui busca de novo junto.
+function Detalhado({ visao, qs, alvo, aliquota, tick }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [carregando, setCarregando] = useState(true);
@@ -492,7 +494,7 @@ function Detalhado({ visao, qs, alvo, aliquota }) {
     return () => {
       vivo = false;
     };
-  }, [visao, qs]);
+  }, [visao, qs, tick]);
 
   const palavras = visao === "palavras";
   const linhas = useMemo(() => {
@@ -618,6 +620,9 @@ function Conteudo() {
   useEffect(() => {
     busca();
   }, [busca]);
+
+  // a cada 15 minutos, sozinho; o botão "atualizar" fica para a pressa
+  useAutoRefresh(busca);
 
   // Os campos de data acompanham o período que a API de fato devolveu.
   useEffect(() => {
@@ -888,6 +893,7 @@ function Conteudo() {
                 qs={`from=${d.periodo.de}&to=${d.periodo.ate}`}
                 alvo={alvo}
                 aliquota={aliquota}
+                tick={em}
               />
             )}
 
@@ -943,6 +949,8 @@ function Conteudo() {
                     minute: "2-digit",
                   })
                 : "—"}
+              {" "}
+              · atualiza sozinho a cada 15 min
             </div>
           </>
         )}

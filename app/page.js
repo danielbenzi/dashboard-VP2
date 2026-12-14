@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Topo } from "./components/Topo";
+import { useAutoRefresh } from "./components/useAutoRefresh";
 import { ConversaoHojeSection, ConversaoHistoricoSection } from "./components/ConversaoHoras";
 
 const BRL = new Intl.NumberFormat("pt-BR", {
@@ -138,6 +139,16 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A cada 15 minutos a página se atualiza sozinha, no período que está na
+  // tela. `tick` avisa as seções com busca própria (meta, projeção, mês a mês
+  // e recompra) para buscarem de novo; os dados antigos ficam na tela até os
+  // novos chegarem.
+  const [tick, setTick] = useState(0);
+  useAutoRefresh(() => {
+    load(from, to);
+    setTick((n) => n + 1);
+  });
+
   function applyPreset(p) {
     const t = today();
     let f = firstOfMonth();
@@ -163,7 +174,8 @@ export default function Page() {
                 · atualizado{" "}
                 {new Date(data.updatedAt).toLocaleString("pt-BR", {
                   timeZone: TZ,
-                })}
+                })}{" "}
+                · atualiza sozinho a cada 15 min
               </>
             )}
           </p>
@@ -225,13 +237,13 @@ export default function Page() {
 
       {data && (
         <>
-          <MetaSection />
+          <MetaSection tick={tick} />
           <Section brand={data.total} color="#2c318c" title="Total" />
-          <ProjecaoSection />
+          <ProjecaoSection tick={tick} />
           <ConversaoHojeSection />
           <ConversaoHistoricoSection />
-          <MonthlySection />
-          <RepeatSection />
+          <MonthlySection tick={tick} />
+          <RepeatSection tick={tick} />
         </>
       )}
     </div>
@@ -281,8 +293,10 @@ function TaxBlock({ brand }) {
 // A projeção alimenta duas seções (meta no topo, projeção mais abaixo): uma
 // busca só, compartilhada, em vez de duas chamadas iguais à rota.
 let projecaoEmCurso = null;
-const buscaProjecao = () => {
-  if (!projecaoEmCurso) {
+let projecaoTick = null;
+const buscaProjecao = (tick = 0) => {
+  if (!projecaoEmCurso || projecaoTick !== tick) {
+    projecaoTick = tick;
     projecaoEmCurso = fetch("/api/dashboard?projecao=1", { cache: "no-store" }).then((r) =>
       r.json()
     );
@@ -312,25 +326,28 @@ function textoFimDeSemana(dds) {
 // Alcance da meta do mês. A meta é o resultado do dia 1 repetido em todos os
 // dias do mês; aqui ela é comparada com o realizado e com o fechamento
 // projetado no ritmo atual.
-function MetaSection() {
+function MetaSection({ tick = 0 }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let vivo = true;
-    buscaProjecao()
+    buscaProjecao(tick)
       .then((j) => {
         if (!vivo) return;
         if (j.erro) setErr(j.erro);
-        else setD(j);
+        else {
+          setErr(null);
+          setD(j);
+        }
       })
       .catch((e) => vivo && setErr(e.message))
       .finally(() => vivo && setLoading(false));
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [tick]);
 
   const titulo = (
     <div className="section-title">
@@ -536,25 +553,28 @@ function MetaSection() {
   );
 }
 
-function ProjecaoSection() {
+function ProjecaoSection({ tick = 0 }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let vivo = true;
-    buscaProjecao()
+    buscaProjecao(tick)
       .then((j) => {
         if (!vivo) return;
         if (j.erro) setErr(j.erro);
-        else setD(j);
+        else {
+          setErr(null);
+          setD(j);
+        }
       })
       .catch((e) => vivo && setErr(e.message))
       .finally(() => vivo && setLoading(false));
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [tick]);
 
   const colunas = d ? [d.realizado, ...d.cenarios] : [];
   // Mês seguinte: ao lado, o fechamento projetado do mês corrente como régua.
@@ -694,7 +714,7 @@ function ProjecaoSection() {
 }
 
 // Tabela mês a mês. Rota separada (?mensal=1), buscada em paralelo.
-function MonthlySection() {
+function MonthlySection({ tick = 0 }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -706,14 +726,17 @@ function MonthlySection() {
       .then((j) => {
         if (!vivo) return;
         if (j.erro) setErr(j.erro);
-        else setD(j);
+        else {
+          setErr(null);
+          setD(j);
+        }
       })
       .catch((e) => vivo && setErr(e.message))
       .finally(() => vivo && setLoading(false));
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [tick]);
 
   const fmtMes = (m) => {
     const [y, mm] = m.split("-");
@@ -807,7 +830,7 @@ function MonthlySection() {
 // Recompra por e-mail — vem do Postgres (view vw_transactions_paid), não das
 // APIs de pagamento. Mesma rota do dashboard, ramo ?repeat=1, mas buscada
 // separadamente para não segurar o resto da tela.
-function RepeatSection() {
+function RepeatSection({ tick = 0 }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -819,14 +842,17 @@ function RepeatSection() {
       .then((j) => {
         if (!vivo) return;
         if (j.erro) setErr(j.erro);
-        else setD(j);
+        else {
+          setErr(null);
+          setD(j);
+        }
       })
       .catch((e) => vivo && setErr(e.message))
       .finally(() => vivo && setLoading(false));
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [tick]);
 
   return (
     <>
