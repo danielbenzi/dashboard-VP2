@@ -465,7 +465,7 @@ export async function GET(request) {
              FROM ${tabela} t, LATERAL jsonb_object_keys(
                CASE WHEN jsonb_typeof(t."metadata"::jsonb -> 'attribution') = 'object'
                     THEN t."metadata"::jsonb -> 'attribution' ELSE '{}'::jsonb END) k
-            WHERE t.${janela.replaceAll('"createdAt"', 't."createdAt"').replaceAll('"metadata"', 't."metadata"')}
+            WHERE ${janela.replaceAll('"createdAt"', 't."createdAt"').replaceAll('"metadata"', 't."metadata"')}
             GROUP BY 1 ORDER BY 2 DESC LIMIT 60`
         )
       ).rows;
