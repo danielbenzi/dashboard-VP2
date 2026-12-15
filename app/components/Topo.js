@@ -1,6 +1,6 @@
 // app/components/Topo.js
 //
-// Logo da marca e abas de navegação, iguais nas quatro páginas.
+// Logo da marca e abas de navegação, iguais em todas as páginas.
 
 import Link from "next/link";
 
@@ -9,6 +9,7 @@ const ABAS = [
   { href: "/campanhas", rot: "Campanhas" },
   { href: "/produtos", rot: "Produtos" },
   { href: "/assinaturas", rot: "Assinaturas" },
+  { href: "/disparos", rot: "Disparos" },
 ];
 
 export function Topo({ ativa }) {
