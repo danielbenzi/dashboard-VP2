@@ -240,6 +240,41 @@ export async function GET(request) {
   });
   try {
     await client.connect();
+    // Diagnóstico temporário do WhatsApp: só nomes de tabela/coluna e contagens.
+    if (searchParams.get("debug") === "whatsapp") {
+      const q = async (sql, p = []) => {
+        try { return (await client.query(sql, p)).rows; } catch (e) { return { erro: String(e?.message || e) }; }
+      };
+      const out = {};
+      out.tabelas = await q(`SELECT table_name FROM information_schema.tables
+        WHERE table_schema='public' AND (table_name ILIKE '%whats%' OR table_name ILIKE '%twilio%' OR table_name ILIKE '%offer%' OR table_name ILIKE '%market%' OR table_name ILIKE '%message%' OR table_name ILIKE '%wpp%' OR table_name ILIKE '%zap%') ORDER BY 1`);
+      out.colunas = await q(`SELECT table_name, column_name, data_type FROM information_schema.columns
+        WHERE table_schema='public' AND table_name IN ('whatsapp_marketing_log','marketing_offers','whatsapp_twilio_status') ORDER BY table_name, ordinal_position`);
+      out.logPorDia = await q(`SELECT to_char((sent_at AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia, campaign, count(*)::int n,
+          count(NULLIF(btrim(transaction_id),''))::int com_tx
+        FROM public.whatsapp_marketing_log WHERE sent_at >= $1::timestamptz GROUP BY 1,2 ORDER BY 1,2`, [inicio]);
+      out.ofertasPorDia = await q(`SELECT to_char((COALESCE(sent_at, created_at) AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia, channel, kind, send_status, count(*)::int n
+        FROM public.marketing_offers WHERE COALESCE(sent_at, created_at) >= $1::timestamptz GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`, [inicio]);
+      out.casamento = await q(`WITH w AS (SELECT NULLIF(btrim(transaction_id),'') tx, sent_at FROM public.whatsapp_marketing_log WHERE sent_at >= $1::timestamptz)
+        SELECT count(*)::int envios, count(tx)::int com_tx,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."orderId" = w.tx))::int bate_order,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t.id::text = w.tx))::int bate_id,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t.metadata->>'externalReference' = w.tx))::int bate_extref,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE (t."orderId" = w.tx OR t.id::text = w.tx) AND lower(btrim(t.status)) = ANY($2::text[])))::int pedido_pago,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE (t."orderId" = w.tx OR t.id::text = w.tx) AND lower(btrim(t.status)) = ANY($2::text[]) AND COALESCE(t."paidAt", t."paymentDate") > w.sent_at))::int pago_depois,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t0 JOIN public.transactions t ON t."userId" = t0."userId"
+              WHERE (t0."orderId" = w.tx OR t0.id::text = w.tx) AND lower(btrim(t.status)) = ANY($2::text[])
+              AND (t."createdAt" AT TIME ZONE 'UTC') > w.sent_at AND (t."createdAt" AT TIME ZONE 'UTC') <= w.sent_at + interval '72 hours'))::int comprou_72h
+        FROM w`, [inicio, STATUS_PAGOS]);
+      out.txWhatsapp = await q(`SELECT to_char((t."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia,
+          COALESCE(t.metadata->>'source','-') src, COALESCE(t.metadata#>>'{attribution,utm,source}','-') utm,
+          count(*)::int criadas, count(*) FILTER (WHERE lower(btrim(t.status)) = ANY($2::text[]))::int pagas,
+          COALESCE(sum(t.amount) FILTER (WHERE lower(btrim(t.status)) = ANY($2::text[])),0)::bigint centavos
+        FROM public.transactions t WHERE t."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+          AND (t.metadata::text ILIKE '%whats%' OR t.metadata::text ILIKE '%wpp%' OR t.metadata::text ILIKE '%marketing_offer%')
+        GROUP BY 1,2,3 ORDER BY 1,2,3`, [inicio, STATUS_PAGOS]);
+      return NextResponse.json(out, { headers: semCache });
+    }
     const { rows } = await client.query(SQL_DISPAROS, [inicio, fim, STATUS_PAGOS]);
     return NextResponse.json(
       { periodo: { de, ate, dias: n }, ...montaDisparos(rows, de, ate), geradoEm: new Date().toISOString() },
