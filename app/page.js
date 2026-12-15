@@ -145,6 +145,22 @@ export default function Page() {
   // e recompra) para buscarem de novo; os dados antigos ficam na tela até os
   // novos chegarem.
   const [tick, setTick] = useState(0);
+
+  // Upsells do período que está na tela (busca própria, leve)
+  const [upsells, setUpsells] = useState(null);
+  const pDe = data?.period?.from;
+  const pAte = data?.period?.to;
+  useEffect(() => {
+    if (!pDe || !pAte) return;
+    let vivo = true;
+    fetch(`/api/dashboard/upsells?from=${pDe}&to=${pAte}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => vivo && setUpsells(j?.erro ? { erro: j.erro } : j))
+      .catch((e) => vivo && setUpsells({ erro: String(e?.message || e) }));
+    return () => {
+      vivo = false;
+    };
+  }, [pDe, pAte, tick]);
   useAutoRefresh(() => {
     load(from, to);
     setTick((n) => n + 1);
@@ -239,7 +255,7 @@ export default function Page() {
       {data && (
         <>
           <MetaSection tick={tick} />
-          <Section brand={data.total} color="#2c318c" title="Total" />
+          <Section brand={data.total} color="#2c318c" title="Total" upsells={upsells} />
           <CanaisSection de={data.period?.from} ate={data.period?.to} tick={tick} />
           <ProjecaoSection tick={tick} />
           <ConversaoHojeSection />
@@ -1031,10 +1047,10 @@ function RepeatSection({ tick = 0 }) {
   );
 }
 
-function Section({ brand, color, title }) {
+function Section({ brand, color, title, upsells }) {
   return (
     <>
-      <BrandBlock brand={brand} color={color} />
+      <BrandBlock brand={brand} color={color} upsells={upsells} />
       {brand.tax != null && <TaxBlock brand={brand} />}
       <SourceBreakdown sources={brand.sources} total={brand.revenue} />
       <ChartCard series={brand.series} title={`${title} — dia a dia`} />
@@ -1093,7 +1109,36 @@ function SourceBreakdown({ sources, total }) {
   );
 }
 
-function BrandBlock({ brand, color }) {
+// Card de upsells: as duas contas, cada uma com a sua pergunta.
+function CardUpsells({ u }) {
+  if (!u) return <Card label="Upsells" value="…" sub="carregando" />;
+  if (u.erro) return <Card label="Upsells" value="—" sub="indisponível" />;
+  const cd = u.comprouDepois;
+  return (
+    <div
+      className="card"
+      title={
+        "Upsell = venda paga de quem já tinha outra compra paga nas " +
+        cd.janelaHoras +
+        " h anteriores. Embaixo, o que o checkout marca como upsell: inclui produtos " +
+        "comprados direto da landing, por isso é bem maior."
+      }
+    >
+      <div className="label">Upsells</div>
+      <div className="value">{fmtNum(cd.vendas)}</div>
+      <div className="sub">
+        compraram de novo em até {cd.janelaHoras} h · {fmtPct(cd.fatiaVendas)} das transações ·{" "}
+        {fmtMoney(cd.receita)}
+      </div>
+      <div className="sub" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+        Marcados como upsell pelo sistema: {fmtNum(u.upsells)} ({fmtPct(u.fatiaVendas)}) ·{" "}
+        {fmtMoney(u.receita)}
+      </div>
+    </div>
+  );
+}
+
+function BrandBlock({ brand, color, upsells }) {
   const takeRate = brand.revenue - brand.spend;
   const margin =
     brand.revenue > 0 ? ((takeRate / brand.revenue) * 100).toFixed(0) : null;
@@ -1108,7 +1153,7 @@ function BrandBlock({ brand, color }) {
         <span className="dot" style={{ background: color }} />
         {brand.name}
       </div>
-      <div className="cards">
+      <div className="cards cards-4">
         <Card label="Gasto" value={fmtMoney(brand.spend)} delta={d("spend", null)} />
         <Card
           label="Receita paga"
@@ -1126,14 +1171,15 @@ function BrandBlock({ brand, color }) {
             ) : null
           }
         />
+        <Card label="ROAS" value={fmtRoas(brand.roas)} delta={d("roas", "maior")} />
         <Card
           label="Transações"
           value={fmtNum(brand.transactions)}
           sub={brand.ticket != null ? `Ticket ${fmtMoney(brand.ticket)}` : null}
           delta={d("transactions", "maior")}
         />
+        {upsells !== undefined && <CardUpsells u={upsells} />}
         <Card label="CPA" value={fmtMoney(brand.cpa)} delta={d("cpa", "menor")} />
-        <Card label="ROAS" value={fmtRoas(brand.roas)} delta={d("roas", "maior")} />
         <Card
           label="Conversão"
           value={fmtPct(brand.conversion)}

@@ -5,8 +5,17 @@
 // Quantos UPSELLS foram pagos no período, na mesma base das transações da
 // Visão geral: a view de pagas, pela data de pagamento.
 //
-// Upsell é a compra extra oferecida a quem já está comprando. O checkout marca
-// isso nos metadados da transação de mais de um jeito, e todos contam:
+// DUAS CONTAS, porque respondem perguntas diferentes:
+//
+//   comprouDepois -> venda paga de quem já tinha OUTRA compra paga nas 24 h
+//                    anteriores (mesmo userId). É o upsell no sentido de venda
+//                    extra para quem já estava comprando.
+//
+//   marcados      -> o que o checkout marca como upsell nos metadados. Pega
+//                    quase todo produto que não é a Consulta Jurídica, mesmo
+//                    comprado direto de uma landing, então é bem maior.
+//
+// Marcações aceitas (todas contam):
 //   externalReference começa com UPSELL_
 //   checkout_source contém "upsell" (ex.: movements-upsell-inline)
 //   source contém "upsell" (ex.: hub_credit_upsell)
@@ -32,26 +41,39 @@ const addDias = (iso, n) => {
 const diasEntre = (de, ate) =>
   Math.round((new Date(`${ate}T12:00:00Z`) - new Date(`${de}T12:00:00Z`)) / 86400000) + 1;
 
-// $1 de, $2 ate
-export const SQL_UPSELLS = (view = VIEW, divisor = DIVISOR) => {
+export const JANELA_HORAS = Number(process.env.UPSELL_JANELA_HORAS || 24) || 24;
+
+// $1 de, $2 ate. Lê um dia a mais para trás: a compra anterior de quem
+// comprou logo no primeiro dia do período pode ter sido na véspera.
+export const SQL_UPSELLS = (view = VIEW, divisor = DIVISOR, horas = JANELA_HORAS) => {
   const m = `(CASE WHEN jsonb_typeof("metadata"::jsonb) = 'object' THEN "metadata"::jsonb ELSE '{}'::jsonb END)`;
   return `
-    WITH base AS (
-      SELECT (COALESCE(${m} ->> 'externalReference', '') ILIKE 'UPSELL\\_%')      AS ref,
+    WITH lida AS (
+      SELECT *,
+             lag("paidAtBr") OVER (PARTITION BY "userId" ORDER BY "paidAtBr", "id") AS anterior
+        FROM ${view}
+       WHERE "paidAtBr" >= ($1::timestamp - interval '${horas} hours')
+         AND "paidAtBr" <  ($2::timestamp + interval '1 day')
+    ),
+    base AS (
+      SELECT ("userId" IS NOT NULL AND anterior IS NOT NULL
+              AND anterior >= "paidAtBr" - interval '${horas} hours')              AS depois,
+             COALESCE(NULLIF(btrim("productName"::text), ''), 'sem produto')      AS produto,
+             (COALESCE(${m} ->> 'externalReference', '') ILIKE 'UPSELL\\_%')      AS ref,
              (COALESCE(${m} ->> 'checkout_source', '') ILIKE '%upsell%')         AS origem_checkout,
              (COALESCE(${m} ->> 'source', '') ILIKE '%upsell%')                  AS origem,
              COALESCE(NULLIF(btrim(${m} ->> 'upsell_type_name'), ''),
                       NULLIF(btrim("productName"::text), ''), 'sem produto')     AS tipo,
              (COALESCE("amount", 0)::numeric / ${divisor})                       AS valor
-        FROM ${view}
+        FROM lida
        WHERE "paidAtBr" >= $1::timestamp
-         AND "paidAtBr" <  ($2::timestamp + interval '1 day')
     )
-    SELECT ref, origem_checkout, origem,
+    SELECT ref, origem_checkout, origem, depois,
            CASE WHEN ref OR origem_checkout OR origem THEN tipo END AS tipo,
+           CASE WHEN depois THEN produto END AS produto,
            count(*)::int AS vendas, COALESCE(sum(valor), 0) AS receita
       FROM base
-     GROUP BY 1, 2, 3, 4`;
+     GROUP BY 1, 2, 3, 4, 5, 6`;
 };
 
 export function montaUpsells(linhas) {
@@ -59,11 +81,21 @@ export function montaUpsells(linhas) {
   const u = { vendas: 0, receita: 0 };
   const sinais = { externalReference: 0, checkout_source: 0, source: 0 };
   const tipos = new Map();
+  const d = { vendas: 0, receita: 0 };
+  const produtos = new Map();
   for (const l of linhas) {
     const n = Number(l.vendas) || 0;
     const v = Number(l.receita) || 0;
     t.vendas += n;
     t.receita += v;
+    if (l.depois) {
+      d.vendas += n;
+      d.receita += v;
+      const x = produtos.get(l.produto) || { produto: l.produto, vendas: 0, receita: 0 };
+      x.vendas += n;
+      x.receita += v;
+      produtos.set(l.produto, x);
+    }
     if (!(l.ref || l.origem_checkout || l.origem)) continue;
     u.vendas += n;
     u.receita += v;
@@ -76,6 +108,16 @@ export function montaUpsells(linhas) {
     tipos.set(l.tipo, x);
   }
   return {
+    comprouDepois: {
+      janelaHoras: JANELA_HORAS,
+      vendas: d.vendas,
+      receita: r2(d.receita),
+      fatiaVendas: t.vendas > 0 ? d.vendas / t.vendas : null,
+      fatiaReceita: t.receita > 0 ? d.receita / t.receita : null,
+      porProduto: [...produtos.values()]
+        .map((x) => ({ ...x, receita: r2(x.receita) }))
+        .sort((a, b) => b.receita - a.receita),
+    },
     transacoes: t.vendas,
     receitaTotal: r2(t.receita),
     upsells: u.vendas,
@@ -123,7 +165,12 @@ export async function GET(request) {
         periodo: { de, ate },
         periodoAnterior: antes,
         ...montaUpsells(atual.rows),
-        anterior: { upsells: a.upsells, receita: a.receita, fatiaVendas: a.fatiaVendas },
+        anterior: {
+          upsells: a.upsells,
+          receita: a.receita,
+          fatiaVendas: a.fatiaVendas,
+          comprouDepois: { vendas: a.comprouDepois.vendas, receita: a.comprouDepois.receita },
+        },
         geradoEm: new Date().toISOString(),
       },
       { headers: semCache }
