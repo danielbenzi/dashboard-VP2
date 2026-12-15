@@ -252,21 +252,48 @@ export default function Page() {
   );
 }
 
+// "2026-Q4" -> "4º tri/26"; "2026-12-25" -> "25/12/26"
+const triBR = (t) => `${t.slice(-1)}º tri/${t.slice(2, 4)}`;
+const dataBR = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}`;
+
 function TaxBlock({ brand }) {
   const lucro = brand.net;
+  const det = brand.taxDetalhe;
   const margem = brand.revenue > 0 ? (lucro / brand.revenue) * 100 : null;
   const fixos = brand.custosFixos || [];
   return (
+    <>
     <div className="cards" style={{ marginTop: 12 }}>
       <Card
-        label="Imposto"
+        label="Imposto gerado no período"
         value={fmtMoney(brand.tax)}
         valueColor="var(--red)"
         sub={
-          brand.taxRate != null
-            ? `${fmtPct(brand.taxRate)} do faturado · ${(brand.regimes || []).join(" + ")}` +
-              (brand.taxRateado ? " · rateado" : "")
-            : null
+          brand.taxRate != null ? (
+            <>
+              {fmtPct(brand.taxRate)} do faturado · {(brand.regimes || []).join(" + ")}
+              {det && det.mensal + det.trimestral > 0 && (
+                <span style={{ display: "block", marginTop: 6, lineHeight: 1.5 }}>
+                  <strong style={{ color: "var(--text)" }}>Mensal</strong> (PIS, COFINS, ISS):{" "}
+                  {fmtMoney(det.mensal)}
+                  {det.meses?.length > 0 &&
+                    ` · ${det.meses.map((m) => `${m.mes.slice(5, 7)}/${m.mes.slice(2, 4)} vence ${dataBR(m.vencimento)}`).join(", ")}`}
+                  <br />
+                  <strong style={{ color: "var(--text)" }}>Trimestral</strong> (IRPJ, CSLL):{" "}
+                  {fmtMoney(det.trimestral)}
+                  {det.trimestres?.length > 0 &&
+                    ` · ${det.trimestres.map((t) => `${triBR(t.trimestre)} vence ${dataBR(t.vencimento)}`).join(", ")}`}
+                  {det.simples > 0 && (
+                    <>
+                      <br />
+                      <strong style={{ color: "var(--text)" }}>Simples</strong> (DAS, até ago/26):{" "}
+                      {fmtMoney(det.simples)}
+                    </>
+                  )}
+                </span>
+              )}
+            </>
+          ) : null
         }
       />
       <Card
@@ -286,6 +313,17 @@ function TaxBlock({ brand }) {
         }
       />
     </div>
+      {det && det.trimestral > 0 && (
+        <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 10 }}>
+          O imposto aparece pelo que o período <strong>gerou</strong>, não pelo que sai do caixa
+          agora. No Lucro Presumido ele é pago em duas partes: PIS, COFINS e ISS todo mês, no mês
+          seguinte; IRPJ e CSLL de uma vez por trimestre, até o último dia útil do mês seguinte ao
+          fim do trimestre (ou em até 3 quotas mensais). Por isso a parte trimestral vai se
+          acumulando nos três meses e só sai do caixa depois. Datas sem considerar feriados;
+          confirme os vencimentos com a contabilidade.
+        </div>
+      )}
+    </>
   );
 }
 
