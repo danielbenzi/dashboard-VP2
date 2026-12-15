@@ -3011,8 +3011,8 @@ export async function GET(request) {
       total.custosFixos = CUSTOS_FIXOS;
 
       // Rateio para as marcas, proporcional à receita DO DIA. O cálculo é
-      // consolidado porque a faixa do Simples e o adicional de IRPJ são
-      // progressivos sobre o CNPJ inteiro; só a divisão é proporcional.
+      // consolidado porque o adicional de IRPJ (e, até ago/26, a faixa do
+      // Simples) é progressivo sobre o CNPJ inteiro; só a divisão é proporcional.
       const porDiaTotal = Object.fromEntries(total.series.map((p) => [p.date, p]));
       for (const br of brands) {
         let impostoMarca = 0;
@@ -3036,9 +3036,18 @@ export async function GET(request) {
         br.custosFixos = CUSTOS_FIXOS;
       }
 
+      const pct = (v) => `${(v * 100).toFixed(2).replace(".", ",").replace(/,?0+$/, "")}%`;
+      const temSimples = [...regimes].some((r) => /Simples/.test(r));
+      const corteBR = IMPOSTO_CORTE_PRESUMIDO.split("-").reverse().join("/");
       notas.push(
-        `Imposto calculado sobre o faturamento do CNPJ inteiro (a faixa do ` +
-          `Simples e o adicional de IRPJ são progressivos).` +
+        `Imposto no Lucro Presumido (serviços), sobre o faturamento do CNPJ inteiro: ` +
+          `PIS ${pct(LP.pis)}, COFINS ${pct(LP.cofins)} e ISS ${pct(LP.iss)} sobre a receita; ` +
+          `IRPJ ${pct(LP.irpj)} e CSLL ${pct(LP.csll)} sobre a base presumida de ${pct(LP.presuncao)} da receita; ` +
+          `e o adicional de ${pct(LP.adicional)} do IRPJ sobre a parte da base que passa de ` +
+          `${fmtBRL(LP.limiteMensal)} por mês do trimestre.` +
+          (temSimples
+            ? ` Os dias antes de ${corteBR} usam o Simples Nacional (Anexo V), regime da empresa até então.`
+            : "") +
           (CUSTO_FIXO_MENSAL > 0
             ? ` Custos fixos: ${CUSTOS_FIXOS.map((c) => `${c.nome} ${fmtBRL(c.valorMensal)}`).join(" + ")} = ${fmtBRL(CUSTO_FIXO_MENSAL)}/mês, divididos pelos dias do mês.`
             : "")
