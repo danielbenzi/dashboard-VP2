@@ -246,6 +246,7 @@ export async function GET(request) {
         try { return (await client.query(sql, p)).rows; } catch (e) { return { erro: String(e?.message || e) }; }
       };
       const out = {};
+      if ((searchParams.get("parte") || "1") === "1") {
       out.tabelas = await q(`SELECT table_name FROM information_schema.tables
         WHERE table_schema='public' AND (table_name ILIKE '%whats%' OR table_name ILIKE '%twilio%' OR table_name ILIKE '%offer%' OR table_name ILIKE '%market%' OR table_name ILIKE '%message%' OR table_name ILIKE '%wpp%' OR table_name ILIKE '%zap%') ORDER BY 1`);
       out.colunas = await q(`SELECT table_name, column_name, data_type FROM information_schema.columns
@@ -273,18 +274,28 @@ export async function GET(request) {
         FROM public.transactions t WHERE t."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
           AND (t.metadata::text ILIKE '%whats%' OR t.metadata::text ILIKE '%wpp%' OR t.metadata::text ILIKE '%marketing_offer%')
         GROUP BY 1,2,3 ORDER BY 1,2,3`, [inicio, STATUS_PAGOS]);
-      out.twilioPorDia = await q(`SELECT to_char((created_at AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia, COALESCE(context,'-') ctx, status, count(*)::int n,
-          count(*) FILTER (WHERE message_sid IN (SELECT message_sid FROM public.whatsapp_marketing_log WHERE message_sid IS NOT NULL))::int no_log
-        FROM public.whatsapp_twilio_status WHERE created_at >= $1::timestamptz GROUP BY 1,2,3 ORDER BY 1,2,3`, [inicio]);
-      out.colunasBot = await q(`SELECT table_name, column_name, data_type FROM information_schema.columns
-        WHERE table_schema='public' AND table_name IN ('whatsapp_bot_chats','whatsapp_bot_messages','whatsapp_bot_tickets') ORDER BY table_name, ordinal_position`);
-      out.botMsgPorDia = await q(`SELECT to_char((created_at AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia, count(*)::int n
-        FROM public.whatsapp_bot_messages WHERE created_at >= $1::timestamptz GROUP BY 1 ORDER BY 1`, [inicio]);
-      out.ofertasPagas = await q(`SELECT o.kind, o.send_status, count(*)::int n, count(o.paid_at)::int com_paid_at,
-          count(o.paid_order_id)::int com_paid_order, count(o.first_opened_at)::int abriram,
-          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."orderId" = o.paid_order_id AND lower(btrim(t.status)) = ANY($2::text[])))::int paid_order_pago,
-          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t.metadata->>'marketing_offer_id' = o.id AND lower(btrim(t.status)) = ANY($2::text[])))::int meta_pago
-        FROM public.marketing_offers o WHERE o.channel='whatsapp' AND COALESCE(o.sent_at, o.created_at) >= $1::timestamptz GROUP BY 1,2 ORDER BY 1,2`, [inicio, STATUS_PAGOS]);
+      }
+      const parte = searchParams.get("parte") || "1";
+      if (parte === "2") {
+        out.twilioPorDia = await q(`SELECT to_char((s.created_at AT TIME ZONE 'America/Sao_Paulo')::date,'YYYY-MM-DD') dia, COALESCE(s.context,'-') ctx, s.status, count(*)::int n,
+            count(w.message_sid)::int no_log
+          FROM public.whatsapp_twilio_status s LEFT JOIN public.whatsapp_marketing_log w ON w.message_sid = s.message_sid
+          WHERE s.created_at >= $1::timestamptz GROUP BY 1,2,3 ORDER BY 1,2,3`, [inicio]);
+      }
+      if (parte === "3") {
+        out.colunasBot = await q(`SELECT table_name, column_name, data_type FROM information_schema.columns
+          WHERE table_schema='public' AND table_name IN ('whatsapp_bot_chats','whatsapp_bot_messages','whatsapp_bot_tickets') ORDER BY table_name, ordinal_position`);
+      }
+      if (parte === "4") {
+        out.ofertasPagas = await q(`WITH tx AS (
+            SELECT t.metadata->>'marketing_offer_id' oid, bool_or(lower(btrim(t.status)) = ANY($2::text[])) pago
+            FROM public.transactions t WHERE t."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC') AND t.metadata ? 'marketing_offer_id' GROUP BY 1)
+          SELECT o.kind, o.send_status, count(*)::int n, count(o.paid_at)::int com_paid_at,
+            count(o.paid_order_id)::int com_paid_order, count(o.payment_order_id)::int com_payment_order, count(o.first_opened_at)::int abriram,
+            count(*) FILTER (WHERE tx.pago)::int meta_pago
+          FROM public.marketing_offers o LEFT JOIN tx ON tx.oid = o.id
+          WHERE o.channel='whatsapp' AND COALESCE(o.sent_at, o.created_at) >= $1::timestamptz GROUP BY 1,2 ORDER BY 1,2`, [inicio, STATUS_PAGOS]);
+      }
       return NextResponse.json(out, { headers: semCache });
     }
     const { rows } = await client.query(SQL_DISPAROS, [inicio, fim, STATUS_PAGOS]);
