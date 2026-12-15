@@ -26,7 +26,9 @@
 // aparece como e-mail/WhatsApp em "Vendas por canal"; ela aparece aqui.
 //
 // WhatsApp: entregues/lidas/falhas vêm de whatsapp_twilio_status (callback da
-// Twilio). A recompra antiga não tem o SID gravado, então fica sem status.
+// Twilio), ligados pelo SID: message_sid no log e provider_ref na oferta.
+// Ofertas de recompra: contam como envio as 'sent' e também as 'created' que
+// foram abertas ou geraram pedido (chegaram na pessoa por outro caminho).
 
 import { NextResponse } from "next/server";
 
@@ -46,23 +48,26 @@ export const SQL_DISPAROS = `
 WITH env AS (
   SELECT 'E-mail'::text AS canal, l.email_type::text AS fluxo, l.sent_at,
          NULLIF(btrim(l.order_id), '') AS order_id, lower(btrim(l.recipient_email)) AS e,
-         NULL::text AS user_id, NULL::text AS msg, NULL::text AS oferta
+         NULL::text AS user_id, NULL::text AS msg, NULL::text AS oferta, NULL::text AS pedido_oferta
   FROM public.email_marketing_log l
   WHERE l.sent_at >= $1::timestamptz AND l.sent_at < $2::timestamptz
   UNION ALL
   SELECT 'E-mail', 'nurture_' || COALESCE(NULLIF(btrim(n.track), ''), 'geral'), n.sent_at,
-         NULL, lower(btrim(n.recipient_email)), NULL, NULL, NULL
+         NULL, lower(btrim(n.recipient_email)), NULL, NULL, NULL, NULL
   FROM public.email_nurture_log n
   WHERE n.sent_at >= $1::timestamptz AND n.sent_at < $2::timestamptz
   UNION ALL
-  SELECT 'WhatsApp', w.campaign, w.sent_at, NULLIF(btrim(w.transaction_id), ''), NULL, NULL, w.message_sid, NULL
+  SELECT 'WhatsApp', w.campaign, w.sent_at, NULLIF(btrim(w.transaction_id), ''), NULL, NULL, w.message_sid, NULL, NULL
   FROM public.whatsapp_marketing_log w
   WHERE w.sent_at >= $1::timestamptz AND w.sent_at < $2::timestamptz
   UNION ALL
-  SELECT 'WhatsApp', 'recompra_' || o.kind, o.sent_at, NULL, lower(btrim(o.email)), o.user_id::text, NULL, o.id
+  SELECT 'WhatsApp', 'recompra_' || o.kind, COALESCE(o.sent_at, o.created_at), NULL, lower(btrim(o.email)), o.user_id::text,
+         NULLIF(btrim(o.provider_ref), ''), o.id, COALESCE(NULLIF(btrim(o.paid_order_id), ''), NULLIF(btrim(o.payment_order_id), ''))
   FROM public.marketing_offers o
-  WHERE o.channel = 'whatsapp' AND o.send_status = 'sent'
-    AND o.sent_at >= $1::timestamptz AND o.sent_at < $2::timestamptz
+  WHERE o.channel = 'whatsapp'
+    -- 'created' que foi aberta ou gerou pedido também chegou na pessoa
+    AND (o.send_status = 'sent' OR o.first_opened_at IS NOT NULL OR o.payment_order_id IS NOT NULL OR o.paid_at IS NOT NULL)
+    AND COALESCE(o.sent_at, o.created_at) >= $1::timestamptz AND COALESCE(o.sent_at, o.created_at) < $2::timestamptz
 ),
 uid AS (
   SELECT DISTINCT ON (lower(btrim(u.email))) lower(btrim(u.email)) AS e, u.id::text AS id
@@ -107,9 +112,17 @@ FROM j
 LEFT JOIN ult u ON u.order_id = j.order_id AND u.canal = j.canal AND u.fluxo = j.fluxo AND u.sent_at = j.sent_at
 LEFT JOIN public.whatsapp_twilio_status s ON s.message_sid = j.msg
 LEFT JOIN LATERAL (
-  SELECT sum(t.amount) AS valor FROM public.transactions t
-  WHERE j.oferta IS NOT NULL AND t.metadata ? 'marketing_offer_id' AND (t.metadata ->> 'marketing_offer_id') = j.oferta
-    AND lower(btrim(t.status)) = ANY($3::text[])
+  -- venda da oferta: pedido pago com o id da oferta nos metadados ou o pedido
+  -- que a própria oferta registrou (paid_order_id / payment_order_id)
+  SELECT sum(x.amount) AS valor FROM (
+    SELECT t."orderId", t.amount FROM public.transactions t
+    WHERE j.oferta IS NOT NULL AND t.metadata ? 'marketing_offer_id' AND (t.metadata ->> 'marketing_offer_id') = j.oferta
+      AND lower(btrim(t.status)) = ANY($3::text[])
+    UNION
+    SELECT t."orderId", t.amount FROM public.transactions t
+    WHERE j.pedido_oferta IS NOT NULL AND t."orderId" = j.pedido_oferta
+      AND lower(btrim(t.status)) = ANY($3::text[])
+  ) x
   HAVING count(*) > 0
 ) rc ON true
 LEFT JOIN LATERAL (
