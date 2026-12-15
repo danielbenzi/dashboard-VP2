@@ -2226,6 +2226,62 @@ function nivelDaBase(base, campo, saz) {
   return peso > 0 ? base.reduce((a, x) => a + x[campo], 0) / peso : 0;
 }
 
+// ---------- Quando cada parte do imposto vence ----------
+// No Lucro Presumido o imposto NÃO é pago de uma vez:
+//   mensal     PIS, COFINS e ISS — apurados por mês, pagos no mês seguinte
+//              (PIS/COFINS até o dia 25; o ISS no prazo do município)
+//   trimestral IRPJ, CSLL e o adicional — apurados por trimestre, pagos até o
+//              último dia útil do mês seguinte ao fim do trimestre, ou em até
+//              3 quotas mensais
+// No Simples (até ago/26) tudo vai numa guia só, o DAS, até o dia 20 do mês
+// seguinte. A tela mostra o imposto por competência (o que o período gerou),
+// mas separa as partes para o valor trimestral não parecer uma conta do mês.
+const ultimoDiaUtil = (ano, mes) => {
+  // mes 1..12; ignora feriados
+  const d = new Date(Date.UTC(ano, mes, 0));
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+const mesSeguinte = (iso) => {
+  const [a, m] = iso.split("-").map(Number);
+  return m === 12 ? [a + 1, 1] : [a, m + 1];
+};
+export function divideImposto(dias) {
+  const out = { mensal: 0, trimestral: 0, simples: 0, meses: {}, trimestres: {} };
+  for (const c of dias) {
+    if (!c || !(c.imposto > 0)) continue;
+    const mes = c.date.slice(0, 7);
+    if (c.detalhe) {
+      const d = c.detalhe;
+      const mensal = d.pis + d.cofins + d.iss;
+      const tri = d.irpj + d.csll + d.adicionalIrpj;
+      out.mensal += mensal;
+      out.trimestral += tri;
+      const [am, mm] = mesSeguinte(`${mes}-01`);
+      const m = (out.meses[mes] ||= {
+        mes,
+        valor: 0,
+        vencimento: `${am}-${String(mm).padStart(2, "0")}-25`,
+      });
+      m.valor += mensal;
+      const tq = trimestreDe(c.date);
+      const ultimoMesTri = Math.floor((Number(c.date.slice(5, 7)) - 1) / 3) * 3 + 3;
+      const [at, mt] = mesSeguinte(`${c.date.slice(0, 4)}-${String(ultimoMesTri).padStart(2, "0")}-01`);
+      const t = (out.trimestres[tq] ||= { trimestre: tq, valor: 0, vencimento: ultimoDiaUtil(at, mt) });
+      t.valor += tri;
+    } else {
+      out.simples += c.imposto;
+    }
+  }
+  return {
+    mensal: out.mensal,
+    trimestral: out.trimestral,
+    simples: out.simples,
+    meses: Object.values(out.meses),
+    trimestres: Object.values(out.trimestres),
+  };
+}
+
 // GET /api/dashboard?fisco=1&dia=AAAA-MM-DD
 async function handleFisco(searchParams) {
   const semCache = { "Cache-Control": "no-store" };
@@ -3009,6 +3065,7 @@ export async function GET(request) {
       total.taxRate = total.revenue > 0 ? totalImposto / total.revenue : null;
       total.regimes = [...regimes];
       total.custosFixos = CUSTOS_FIXOS;
+      total.taxDetalhe = divideImposto(total.series.map((p) => imp.porDia[p.date]));
 
       // Rateio para as marcas, proporcional à receita DO DIA. O cálculo é
       // consolidado porque o adicional de IRPJ (e, até ago/26, a faixa do
