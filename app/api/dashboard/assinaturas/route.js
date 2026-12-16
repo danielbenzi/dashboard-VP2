@@ -371,7 +371,9 @@ async function diagnosticoPix() {
       let n = null;
       const extra = {};
       try {
-        n = (await client.query(`SELECT count(*)::int AS n FROM ${nome}`)).rows[0].n;
+        n = (await client.query(`SELECT reltuples::bigint AS n FROM pg_class WHERE oid = $1::regclass`, [nome])).rows[0]?.n;
+        if (t.cols.includes("created") && Number(n) > 300000) { out.push({ tabela: `${t.s}.${t.t}`, linhas: n, colunas: t.cols }); continue; }
+        await client.query("SET statement_timeout = 4000");
         for (const col of ["status", "provider", "gateway", "interval", "plan", "plan_id", "frequency", "type", "kind", "payment_method", "method"]) {
           if (new RegExp(`(^|, )${col}:`).test(t.cols)) {
             const { rows } = await client.query(
