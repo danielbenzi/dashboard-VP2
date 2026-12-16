@@ -348,8 +348,58 @@ export function montaCaixa(faturas) {
 
 // ---------------------------------------------------------------- handler
 
+// Diagnóstico TEMPORÁRIO: só nomes de tabelas/colunas e contagens, nenhum dado de cliente.
+async function diagnosticoPix() {
+  const { Client } = await import("pg");
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
+    ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
+    statement_timeout: 30000,
+  });
+  await client.connect();
+  try {
+    const { rows: tabs } = await client.query(`
+      SELECT c.table_schema AS s, c.table_name AS t,
+             string_agg(c.column_name || ':' || c.data_type, ', ' ORDER BY c.ordinal_position) AS cols
+        FROM information_schema.columns c
+       WHERE c.table_schema NOT IN ('pg_catalog','information_schema')
+         AND c.table_name ~* '(subscri|assinat|recorr|plan|billing|woovi|charge|cobran|checkout)'
+       GROUP BY 1, 2 ORDER BY 1, 2`);
+    const out = [];
+    for (const t of tabs) {
+      const nome = `"${t.s}"."${t.t}"`;
+      let n = null;
+      const extra = {};
+      try {
+        n = (await client.query(`SELECT count(*)::int AS n FROM ${nome}`)).rows[0].n;
+        for (const col of ["status", "provider", "gateway", "interval", "plan", "plan_id", "frequency", "type", "kind", "payment_method", "method"]) {
+          if (new RegExp(`(^|, )${col}:`).test(t.cols)) {
+            const { rows } = await client.query(
+              `SELECT left(${col}::text, 40) AS v, count(*)::int AS n FROM ${nome} GROUP BY 1 ORDER BY 2 DESC LIMIT 12`
+            );
+            extra[col] = rows;
+          }
+        }
+      } catch (e) {
+        extra.erro = String(e.message).slice(0, 120);
+      }
+      out.push({ tabela: `${t.s}.${t.t}`, linhas: n, colunas: t.cols, valores: extra });
+    }
+    return out;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
+  if (searchParams.get("debug") === "pix") {
+    try {
+      return NextResponse.json({ tabelas: await diagnosticoPix() }, { headers: { "Cache-Control": "no-store" } });
+    } catch (e) {
+      return NextResponse.json({ erro: String(e?.message || e) }, { status: 500 });
+    }
+  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
