@@ -1,4 +1,5 @@
 {
+  "fluid": true,
   "crons": [
     { "path": "/api/push/cron", "schedule": "5 11 * * *" },
     { "path": "/api/push/cron", "schedule": "5 14 * * *" },
