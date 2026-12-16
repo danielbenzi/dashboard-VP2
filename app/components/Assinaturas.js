@@ -379,8 +379,9 @@ function Conteudo() {
             Soma as assinaturas do Stripe (cartão) e as pagas por Pix na Woovi, que vêm do nosso
             banco; os planos Pix aparecem com &quot;· Pix&quot; no nome. No cartão, ativas inclui as
             que estão em atraso enquanto o Stripe ainda tenta cobrar. No Pix, uma assinatura conta
-            como ativa até o fim do período pago (com {3} dias de folga para a renovação cair) e,
-            se não renovar, encerra nessa data. O MRR converte cada ciclo (2 meses, trimestral,
+            como ativa até o fim do período pago (com 3 dias de folga para a renovação cair) e,
+            se não renovar, encerra nessa data; uma renovação que abre um registro novo em até 15
+            dias conta como a mesma assinatura. O MRR converte cada ciclo (2 meses, trimestral,
             anual) para o equivalente por mês e usa o preço cheio, sem cupons.
           </div>
 

@@ -367,6 +367,7 @@ const FOLGA_DIAS = 3;
 
 const SQL_PIX_MONITOR = `
   SELECT s.id, s.product_type_id AS prod, s.billing_mode AS modo,
+         md5(COALESCE(s.user_id, s.id) || '|' || COALESCE(s.product_type_id, '')) AS grupo,
          extract(epoch FROM COALESCE(s.started_at, s.created_at))::bigint AS criada,
          extract(epoch FROM CASE
            WHEN s.status = 'cancelled' THEN COALESCE(s.cancelled_at, s.updated_at)
@@ -374,14 +375,21 @@ const SQL_PIX_MONITOR = `
            WHEN s.expires_at < now() - interval '${FOLGA_DIAS} days' THEN s.expires_at
          END)::bigint AS fim,
          extract(epoch FROM s.cancelled_at)::bigint AS cancelada,
-         (SELECT t.amount FROM public.transactions t
-           WHERE t."orderId" = s.order_id::text AND lower(btrim(t.status)) = ANY($1::text[])
-           ORDER BY t."createdAt" DESC LIMIT 1) AS valor
+         COALESCE(
+           (SELECT t.amount FROM public.transactions t
+             WHERE t."orderId" = s.order_id::text AND lower(btrim(t.status)) = ANY($1::text[])
+             ORDER BY t."createdAt" DESC LIMIT 1),
+           (SELECT o.amount_cents FROM public.monitor_checkout_orders o
+             WHERE o.order_id::text IN (s.order_id::text, s.metadata->>'monitor_checkout_order_id')
+               AND o.amount_cents > 0
+             ORDER BY o.paid_at DESC NULLS LAST LIMIT 1)
+         ) AS valor
     FROM public.monitor_subscriptions s
    WHERE s.billing_mode LIKE 'pix%'`;
 
 const SQL_PIX_PLANOS = `
   SELECT u.id, u.plan_id, u.billing_cycle AS ciclo, p.display_name AS nome,
+         md5(COALESCE(u.user_id, u.id::text) || '|' || COALESCE(u.plan_id, '')) AS grupo,
          p.price_cents_monthly AS mensal, p.price_cents_annual AS anual,
          extract(epoch FROM u.created_at)::bigint AS criada,
          extract(epoch FROM CASE
@@ -429,7 +437,50 @@ const mediana = (xs) => {
   return v.length ? v[Math.floor(v.length / 2)] : 0;
 };
 
-export function montaPix(monitor, planos) {
+// Uma renovação por Pix pode abrir uma linha nova em vez de esticar a antiga.
+// Linhas do mesmo cliente e produto em sequência (a nova começa até
+// EMENDA_DIAS depois do fim da anterior) viram uma assinatura só: começa na
+// primeira, termina na última. Sem isso, cada renovação contaria como uma
+// saída e uma entrada, e o churn ficaria inflado.
+const EMENDA_DIAS = 15;
+export function emenda(linhas) {
+  const grupos = new Map();
+  for (const r of linhas) {
+    const k = r.grupo || r.id;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(r);
+  }
+  const out = [];
+  for (const lista of grupos.values()) {
+    lista.sort((a, b) => Number(a.criada) - Number(b.criada));
+    let atual = null;
+    for (const r of lista) {
+      const fimAtual = atual?.fim == null ? null : Number(atual.fim);
+      const continua =
+        atual && (fimAtual == null || Number(r.criada) <= fimAtual + EMENDA_DIAS * 86400);
+      if (continua) {
+        atual = {
+          ...r,
+          id: atual.id,
+          criada: atual.criada,
+          renovacoes: (atual.renovacoes || 0) + 1,
+          // aberta se qualquer elo segue aberto; senão, termina no fim mais tarde
+          fim: fimAtual == null || r.fim == null ? null : Math.max(fimAtual, Number(r.fim)),
+          cancelada: r.cancelada ?? atual.cancelada,
+        };
+      } else {
+        if (atual) out.push(atual);
+        atual = { ...r, renovacoes: 0 };
+      }
+    }
+    if (atual) out.push(atual);
+  }
+  return out;
+}
+
+export function montaPix(monitorBruto, planosBruto) {
+  const monitor = emenda(monitorBruto);
+  const planos = emenda(planosBruto);
   const subs = [];
   const produtos = new Map();
 
