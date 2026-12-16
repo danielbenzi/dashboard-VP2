@@ -395,6 +395,43 @@ async function diagnosticoPix() {
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
+  if (searchParams.get("debug") === "pix2") {
+    const { Client } = await import("pg");
+    const client = new Client({
+      connectionString: process.env.DATABASE_URL,
+      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
+      statement_timeout: 20000,
+    });
+    await client.connect();
+    const q = {
+      planos: `SELECT id, segment, display_name, price_cents_monthly, price_cents_annual, is_active FROM public.subscription_plans ORDER BY id`,
+      monitor: `SELECT product_type_id, billing_mode, source, status, (external_subscription_id IS NOT NULL) AS tem_ext,
+                       left(coalesce(external_subscription_id,''), 4) AS ext_pref, count(*)::int AS n,
+                       min(created_at)::date AS de, max(created_at)::date AS ate,
+                       count(*) FILTER (WHERE expires_at < now())::int AS vencidas,
+                       count(*) FILTER (WHERE next_billing_at IS NOT NULL)::int AS com_proxima
+                  FROM public.monitor_subscriptions GROUP BY 1,2,3,4,5,6 ORDER BY n DESC`,
+      monitorMeta: `SELECT k, count(*)::int AS n FROM public.monitor_subscriptions, jsonb_object_keys(CASE WHEN jsonb_typeof(metadata)='object' THEN metadata ELSE '{}'::jsonb END) k GROUP BY 1 ORDER BY 2 DESC LIMIT 30`,
+      renov: `SELECT r.billing_mode, s.product_type_id, r.amount_cents, count(*)::int AS n, min(r.created_at)::date AS de, max(r.created_at)::date AS ate
+                FROM public.monitor_subscription_renewals r LEFT JOIN public.monitor_subscriptions s ON s.id = r.subscription_id
+               GROUP BY 1,2,3 ORDER BY n DESC LIMIT 30`,
+      user: `SELECT plan_id, status, billing_cycle, left(coalesce(external_subscription_id,''), 4) AS ext_pref, count(*)::int AS n,
+                    min(created_at)::date AS de, max(created_at)::date AS ate,
+                    count(*) FILTER (WHERE current_period_end < now())::int AS periodo_vencido
+               FROM public.user_subscriptions GROUP BY 1,2,3,4 ORDER BY n DESC`,
+      userMeta: `SELECT k, count(*)::int AS n FROM public.user_subscriptions, jsonb_object_keys(CASE WHEN jsonb_typeof(metadata)='object' THEN metadata ELSE '{}'::jsonb END) k GROUP BY 1 ORDER BY 2 DESC LIMIT 30`,
+      userMetaVals: `SELECT k, left(metadata->>k, 30) AS v, count(*)::int AS n FROM public.user_subscriptions, unnest(ARRAY['payment_method','provider','source','billing_mode','method','gateway']) k WHERE metadata ? k GROUP BY 1,2 ORDER BY 3 DESC LIMIT 30`,
+      checkout: `SELECT plan_id, billing_cycle, payment_method, status, amount_cents, count(*)::int AS n FROM public.subscription_checkout_orders GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 40`,
+      monitorCheckout: `SELECT product_code, payment_method, status, amount_cents, count(*)::int AS n FROM public.monitor_checkout_orders GROUP BY 1,2,3,4 ORDER BY n DESC`,
+    };
+    const out = {};
+    try {
+      for (const [k, sql] of Object.entries(q)) {
+        try { out[k] = (await client.query(sql)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
+      }
+    } finally { await client.end().catch(() => {}); }
+    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
+  }
   if (searchParams.get("debug") === "pix") {
     try {
       return NextResponse.json({ tabelas: await diagnosticoPix() }, { headers: { "Cache-Control": "no-store" } });
