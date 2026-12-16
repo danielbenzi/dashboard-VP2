@@ -3,12 +3,27 @@ import "./globals.css";
 export const metadata = {
   title: "Dashboard — Verifica Processo",
   description: "Gasto, transações, CPA, ROAS e receita paga",
+  applicationName: "VP Dashboard",
+  // Instalado na Tela de Início do iPhone: abre sem a barra do Safari.
+  appleWebApp: { capable: true, title: "VP Dashboard", statusBarStyle: "default" },
+  formatDetection: { telephone: false },
+};
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // ocupa a tela toda; as margens seguras do iPhone vêm do CSS (env(safe-area-inset-*))
+  viewportFit: "cover",
+  themeColor: "#f7f8ff",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="pt-BR">
       <head>
+        {/* O manifest vai com credenciais: o deploy está atrás do login da
+            Vercel e, sem o cookie, o iPhone receberia 401 e não instalaria. */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         {/* Fonte da marca. Vem por <link> e não por next/font para o build não
             depender de baixar a fonte. */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
