@@ -1,6 +1,6 @@
 // app/assinaturas/page.js
 //
-// Página própria das assinaturas do Stripe: /assinaturas
+// Página própria das assinaturas (Stripe e Pix): /assinaturas
 
 import { Topo } from "../components/Topo";
 import { AssinaturasSection } from "../components/Assinaturas";
@@ -16,7 +16,7 @@ export default function AssinaturasPage() {
       <div className="topbar">
         <div className="title">
           <h1>Assinaturas</h1>
-          <p>Assinantes ativos, receita recorrente, entradas e saídas · Stripe</p>
+          <p>Assinantes ativos, receita recorrente, entradas e saídas · Stripe e Pix (Woovi)</p>
         </div>
       </div>
       <AssinaturasSection />

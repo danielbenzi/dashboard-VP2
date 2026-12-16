@@ -113,6 +113,7 @@ const ROTULO_STATUS = {
 };
 
 const CICLO = { day: "dia", week: "semana", month: "mês", year: "ano" };
+const PLURAL = { "mês": "meses" };
 
 export function planoDe(s, produtos) {
   const it = s?.items?.data?.[0];
@@ -128,7 +129,7 @@ export function planoDe(s, produtos) {
     chave: preco.id || `${nome}|${valor}|${ciclo}`,
     nome,
     valor: r2(valor),
-    ciclo: cada > 1 ? `${cada} ${ciclo}s` : ciclo,
+    ciclo: cada > 1 ? `${cada} ${PLURAL[ciclo] || `${ciclo}s`}` : ciclo,
   };
 }
 
@@ -346,10 +347,145 @@ export function montaCaixa(faturas) {
   return caixa;
 }
 
-// ---------------------------------------------------------------- handler
+// ---------------------------------------------------------------- Pix (Woovi)
+//
+// As assinaturas pagas por Pix não existem no Stripe: ficam no nosso banco.
+//   monitor_subscriptions -> monitoramentos (processo CNJ e novos processos),
+//                            billing_mode pix_2_months (paga 2 meses de uma vez)
+//                            ou pix_automatic_monthly (Pix Automático mensal).
+//   user_subscriptions    -> planos Verifica (PF, Advogado, Empresa) pagos por
+//                            Pix: trimestral avulso ou Pix Automático (woovi_…).
+// As que têm assinatura no Stripe (sub_…) ficam de fora daqui para não contar
+// duas vezes. Cada uma vira um objeto no mesmo formato da assinatura do Stripe,
+// para entrar nas mesmas contas (ativas, MRR, novas, encerradas, mês a mês).
+// Nada de dado pessoal: só datas, status, plano e valor.
 
-// Diagnóstico TEMPORÁRIO: só nomes de tabelas/colunas e contagens, nenhum dado de cliente.
-async function diagnosticoPix() {
+const STATUS_PAGOS = (process.env.DB_STATUS_PAGOS || "paid,approved")
+  .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+// Pix Automático pode virar o período alguns dias antes de cair a renovação.
+const FOLGA_DIAS = 3;
+
+const SQL_PIX_MONITOR = `
+  SELECT s.id, s.product_type_id AS prod, s.billing_mode AS modo,
+         extract(epoch FROM COALESCE(s.started_at, s.created_at))::bigint AS criada,
+         extract(epoch FROM CASE
+           WHEN s.status = 'cancelled' THEN COALESCE(s.cancelled_at, s.updated_at)
+           WHEN s.status = 'expired' THEN COALESCE(s.expires_at, s.updated_at)
+           WHEN s.expires_at < now() - interval '${FOLGA_DIAS} days' THEN s.expires_at
+         END)::bigint AS fim,
+         extract(epoch FROM s.cancelled_at)::bigint AS cancelada,
+         (SELECT t.amount FROM public.transactions t
+           WHERE t."orderId" = s.order_id::text AND lower(btrim(t.status)) = ANY($1::text[])
+           ORDER BY t."createdAt" DESC LIMIT 1) AS valor
+    FROM public.monitor_subscriptions s
+   WHERE s.billing_mode LIKE 'pix%'`;
+
+const SQL_PIX_PLANOS = `
+  SELECT u.id, u.plan_id, u.billing_cycle AS ciclo, p.display_name AS nome,
+         p.price_cents_monthly AS mensal, p.price_cents_annual AS anual,
+         extract(epoch FROM u.created_at)::bigint AS criada,
+         extract(epoch FROM CASE
+           WHEN u.status = 'cancelled' THEN COALESCE(u.cancelled_at, u.updated_at)
+           WHEN u.status <> 'active' THEN u.updated_at
+           WHEN u.current_period_end < now() - interval '${FOLGA_DIAS} days' THEN u.current_period_end
+         END)::bigint AS fim,
+         extract(epoch FROM u.cancelled_at)::bigint AS cancelada
+    FROM public.user_subscriptions u
+    LEFT JOIN public.subscription_plans p ON p.id = u.plan_id
+   WHERE COALESCE(u.external_subscription_id, '') = ''
+      OR u.external_subscription_id ILIKE 'woov%'`;
+
+const NOME_MONITOR = {
+  "a1b2c3d4-monitor-cnj-0001": "Monitorar processo - CNJ",
+  "a1b2c3d4-monitor-novos-0002": "Monitorar novos processos - CPF/CNPJ",
+};
+const CICLO_PLANO = { monthly: ["Mensal", 1, "month"], quarterly: ["Trimestral", 3, "month"], annual: ["Anual", 1, "year"] };
+
+const comoStripe = ({ id, produto, precoId, centavos, intervalo, cada, criada, fim, cancelada }) => ({
+  id: `pix:${id}`,
+  meio: "pix",
+  status: fim != null ? "canceled" : "active",
+  created: Number(criada),
+  ended_at: fim != null ? Number(fim) : null,
+  canceled_at: cancelada != null ? Number(cancelada) : null,
+  items: {
+    data: [
+      {
+        quantity: 1,
+        price: {
+          id: precoId,
+          product: produto,
+          unit_amount: Math.round(Number(centavos) || 0),
+          recurring: { interval: intervalo, interval_count: cada },
+        },
+      },
+    ],
+  },
+});
+
+// Valor típico (mediana) do que já foi pago, para quem não tem o pedido achado.
+const mediana = (xs) => {
+  const v = xs.filter((x) => x > 0).sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : 0;
+};
+
+export function montaPix(monitor, planos) {
+  const subs = [];
+  const produtos = new Map();
+
+  const tipico = new Map();
+  for (const r of monitor) {
+    const k = `${r.prod}|${r.modo}`;
+    if (!tipico.has(k)) tipico.set(k, []);
+    if (Number(r.valor) > 0) tipico.get(k).push(Number(r.valor));
+  }
+  for (const r of monitor) {
+    const meses = r.modo === "pix_2_months" ? 2 : 1;
+    const base = NOME_MONITOR[r.prod] || "Monitoramento";
+    const produto = `pix:${r.prod}`;
+    produtos.set(produto, `${base} · Pix`);
+    const centavos = Number(r.valor) > 0 ? Number(r.valor) : mediana(tipico.get(`${r.prod}|${r.modo}`) || []);
+    subs.push(
+      comoStripe({
+        id: r.id,
+        produto,
+        precoId: `pix:${r.prod}:${r.modo}`,
+        centavos,
+        intervalo: "month",
+        cada: meses,
+        criada: r.criada,
+        fim: r.fim,
+        cancelada: r.cancelada,
+      })
+    );
+  }
+
+  for (const r of planos) {
+    const [rot, cada, intervalo] = CICLO_PLANO[r.ciclo] || CICLO_PLANO.monthly;
+    const produto = `pix:${r.plan_id}:${r.ciclo}`;
+    produtos.set(produto, `${r.nome || r.plan_id} - ${rot} · Pix`);
+    const centavos =
+      intervalo === "year"
+        ? Number(r.anual || 0) * 12
+        : Number(r.mensal || 0) * cada;
+    subs.push(
+      comoStripe({
+        id: r.id,
+        produto,
+        precoId: produto,
+        centavos,
+        intervalo,
+        cada,
+        criada: r.criada,
+        fim: r.fim,
+        cancelada: r.cancelada,
+      })
+    );
+  }
+  return { subs, produtos };
+}
+
+async function leAssinaturasPix() {
   const { Client } = await import("pg");
   const client = new Client({
     connectionString: process.env.DATABASE_URL,
@@ -358,87 +494,18 @@ async function diagnosticoPix() {
   });
   await client.connect();
   try {
-    const { rows: tabs } = await client.query(`
-      SELECT c.table_schema AS s, c.table_name AS t,
-             string_agg(c.column_name || ':' || c.data_type, ', ' ORDER BY c.ordinal_position) AS cols
-        FROM information_schema.columns c
-       WHERE c.table_schema NOT IN ('pg_catalog','information_schema')
-         AND c.table_name ~* '(subscri|assinat|recorr|plan|billing|woovi|charge|cobran|checkout)'
-       GROUP BY 1, 2 ORDER BY 1, 2`);
-    const out = [];
-    for (const t of tabs) {
-      const nome = `"${t.s}"."${t.t}"`;
-      let n = null;
-      const extra = {};
-      try {
-        n = (await client.query(`SELECT reltuples::bigint AS n FROM pg_class WHERE oid = $1::regclass`, [nome])).rows[0]?.n;
-        if (t.cols.includes("created") && Number(n) > 300000) { out.push({ tabela: `${t.s}.${t.t}`, linhas: n, colunas: t.cols }); continue; }
-        await client.query("SET statement_timeout = 4000");
-        for (const col of ["status", "provider", "gateway", "interval", "plan", "plan_id", "frequency", "type", "kind", "payment_method", "method"]) {
-          if (new RegExp(`(^|, )${col}:`).test(t.cols)) {
-            const { rows } = await client.query(
-              `SELECT left(${col}::text, 40) AS v, count(*)::int AS n FROM ${nome} GROUP BY 1 ORDER BY 2 DESC LIMIT 12`
-            );
-            extra[col] = rows;
-          }
-        }
-      } catch (e) {
-        extra.erro = String(e.message).slice(0, 120);
-      }
-      out.push({ tabela: `${t.s}.${t.t}`, linhas: n, colunas: t.cols, valores: extra });
-    }
-    return out;
+    const monitor = await client.query(SQL_PIX_MONITOR, [STATUS_PAGOS]);
+    const planos = await client.query(SQL_PIX_PLANOS);
+    return montaPix(monitor.rows, planos.rows);
   } finally {
     await client.end().catch(() => {});
   }
 }
 
+// ---------------------------------------------------------------- handler
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
-  if (searchParams.get("debug") === "pix2") {
-    const { Client } = await import("pg");
-    const client = new Client({
-      connectionString: process.env.DATABASE_URL,
-      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
-      statement_timeout: 20000,
-    });
-    await client.connect();
-    const q = {
-      planos: `SELECT id, segment, display_name, price_cents_monthly, price_cents_annual, is_active FROM public.subscription_plans ORDER BY id`,
-      monitor: `SELECT product_type_id, billing_mode, source, status, (external_subscription_id IS NOT NULL) AS tem_ext,
-                       left(coalesce(external_subscription_id,''), 4) AS ext_pref, count(*)::int AS n,
-                       min(created_at)::date AS de, max(created_at)::date AS ate,
-                       count(*) FILTER (WHERE expires_at < now())::int AS vencidas,
-                       count(*) FILTER (WHERE next_billing_at IS NOT NULL)::int AS com_proxima
-                  FROM public.monitor_subscriptions GROUP BY 1,2,3,4,5,6 ORDER BY n DESC`,
-      monitorMeta: `SELECT k, count(*)::int AS n FROM public.monitor_subscriptions, jsonb_object_keys(CASE WHEN jsonb_typeof(metadata)='object' THEN metadata ELSE '{}'::jsonb END) k GROUP BY 1 ORDER BY 2 DESC LIMIT 30`,
-      renov: `SELECT r.billing_mode, s.product_type_id, r.amount_cents, count(*)::int AS n, min(r.created_at)::date AS de, max(r.created_at)::date AS ate
-                FROM public.monitor_subscription_renewals r LEFT JOIN public.monitor_subscriptions s ON s.id = r.subscription_id
-               GROUP BY 1,2,3 ORDER BY n DESC LIMIT 30`,
-      user: `SELECT plan_id, status, billing_cycle, left(coalesce(external_subscription_id,''), 4) AS ext_pref, count(*)::int AS n,
-                    min(created_at)::date AS de, max(created_at)::date AS ate,
-                    count(*) FILTER (WHERE current_period_end < now())::int AS periodo_vencido
-               FROM public.user_subscriptions GROUP BY 1,2,3,4 ORDER BY n DESC`,
-      userMeta: `SELECT k, count(*)::int AS n FROM public.user_subscriptions, jsonb_object_keys(CASE WHEN jsonb_typeof(metadata)='object' THEN metadata ELSE '{}'::jsonb END) k GROUP BY 1 ORDER BY 2 DESC LIMIT 30`,
-      userMetaVals: `SELECT k, left(metadata->>k, 30) AS v, count(*)::int AS n FROM public.user_subscriptions, unnest(ARRAY['payment_method','provider','source','billing_mode','method','gateway']) k WHERE metadata ? k GROUP BY 1,2 ORDER BY 3 DESC LIMIT 30`,
-      checkout: `SELECT plan_id, billing_cycle, payment_method, status, amount_cents, count(*)::int AS n FROM public.subscription_checkout_orders GROUP BY 1,2,3,4,5 ORDER BY n DESC LIMIT 40`,
-      monitorCheckout: `SELECT product_code, payment_method, status, amount_cents, count(*)::int AS n FROM public.monitor_checkout_orders GROUP BY 1,2,3,4 ORDER BY n DESC`,
-    };
-    const out = {};
-    try {
-      for (const [k, sql] of Object.entries(q)) {
-        try { out[k] = (await client.query(sql)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
-      }
-    } finally { await client.end().catch(() => {}); }
-    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
-  }
-  if (searchParams.get("debug") === "pix") {
-    try {
-      return NextResponse.json({ tabelas: await diagnosticoPix() }, { headers: { "Cache-Control": "no-store" } });
-    } catch (e) {
-      return NextResponse.json({ erro: String(e?.message || e) }, { status: 500 });
-    }
-  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
@@ -468,7 +535,13 @@ export async function GET(request) {
   const timer = setTimeout(() => ctrl.abort(), 45000);
 
   try {
-    const [subs, prods, fats] = await Promise.all([
+    const pixP = process.env.DATABASE_URL
+      ? leAssinaturasPix().catch((e) => {
+          avisos.push(`Não consegui ler as assinaturas Pix do banco: ${String(e?.message || e).slice(0, 160)}`);
+          return { subs: [], produtos: new Map() };
+        })
+      : Promise.resolve({ subs: [], produtos: new Map(), semBanco: true });
+    const [subs, prods, fats, pix] = await Promise.all([
       lista("/subscriptions", { status: "all" }, chave, ctrl.signal),
       lista("/products", {}, chave, ctrl.signal),
       lista(
@@ -481,6 +554,7 @@ export async function GET(request) {
         chave,
         ctrl.signal
       ),
+      pixP,
     ]);
 
     if (subs.truncado) {
@@ -497,7 +571,17 @@ export async function GET(request) {
     }
 
     const produtos = new Map(prods.itens.map((p) => [p.id, p.name]));
+    for (const [k, v] of pix.produtos) produtos.set(k, v);
+    if (pix.semBanco) avisos.push("DATABASE_URL não configurada: as assinaturas Pix ficaram de fora.");
+    const stripeSubs = subs.itens;
+    subs.itens = [...stripeSubs, ...pix.subs];
     const bloco = montaAssinaturas(subs.itens, produtos, de, ate);
+    // Cartão (Stripe) × Pix (Woovi), lado a lado
+    const resumoMeio = (lista) => {
+      const b = montaAssinaturas(lista, produtos, de, ate);
+      return { ...b.agora, ...b.movimento };
+    };
+    bloco.porMeio = { cartao: resumoMeio(stripeSubs), pix: resumoMeio(pix.subs) };
     const caixa = montaCaixa(fats.itens);
     const mensal = montaMensal(subs.itens, produtos, hoje);
 

@@ -344,10 +344,44 @@ function Conteudo() {
               cor={a.aCancelar > 0 ? "var(--amber)" : undefined}
             />
           </div>
+          {d.porMeio && (
+            <div className="table-card table-scroll" style={{ marginTop: 12 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Meio de pagamento</th>
+                    <th>Ativas</th>
+                    <th>MRR</th>
+                    <th>Ticket mensal</th>
+                    <th>Novas no período</th>
+                    <th>Encerradas no período</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ["Cartão (Stripe)", d.porMeio.cartao],
+                    ["Pix (Woovi)", d.porMeio.pix],
+                  ].map(([rot, x]) => (
+                    <tr key={rot}>
+                      <td>{rot}</td>
+                      <td>{fmtNum(x.ativas)}</td>
+                      <td>{fmtMoney(x.mrr)}</td>
+                      <td>{fmtMoney(x.ticketMensal)}</td>
+                      <td>{fmtNum(x.novas)}</td>
+                      <td>{fmtNum(x.encerradas)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 10 }}>
-            Ativas inclui as que estão em atraso enquanto o Stripe ainda tenta cobrar. O MRR
-            converte planos anuais e semanais para o equivalente por mês e usa o preço cheio do
-            plano, sem cupons de desconto.
+            Soma as assinaturas do Stripe (cartão) e as pagas por Pix na Woovi, que vêm do nosso
+            banco; os planos Pix aparecem com &quot;· Pix&quot; no nome. No cartão, ativas inclui as
+            que estão em atraso enquanto o Stripe ainda tenta cobrar. No Pix, uma assinatura conta
+            como ativa até o fim do período pago (com {3} dias de folga para a renovação cair) e,
+            se não renovar, encerra nessa data. O MRR converte cada ciclo (2 meses, trimestral,
+            anual) para o equivalente por mês e usa o preço cheio, sem cupons.
           </div>
 
           <div className="section-title">
@@ -442,7 +476,7 @@ function Conteudo() {
               <Card
                 label="Recebido"
                 value={fmtMoney(c.total)}
-                sub={`${fmtNum(c.totalFaturas)} fatura(s) paga(s)`}
+                sub={`${fmtNum(c.totalFaturas)} fatura(s) paga(s) no cartão · Pix fora desta conta`}
               />
             </div>
 
@@ -567,7 +601,7 @@ function Conteudo() {
               </table>
             </div>
             <div style={{ color: "var(--muted)", fontSize: 11.5, marginTop: 10 }}>
-              {fmtNum(d.totalNoStripe)} assinatura(s) no Stripe desde o início · atualizado às{" "}
+              {fmtNum(d.totalNoStripe)} assinatura(s) desde o início (Stripe + Pix) · atualizado às{" "}
               {em
                 ? new Date(em).toLocaleTimeString("pt-BR", {
                     timeZone: "America/Sao_Paulo",
