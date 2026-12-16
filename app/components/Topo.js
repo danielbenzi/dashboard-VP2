@@ -3,6 +3,7 @@
 // Logo da marca e abas de navegação, iguais em todas as páginas.
 
 import Link from "next/link";
+import { Notificacoes } from "./Notificacoes";
 
 const ABAS = [
   { href: "/", rot: "Visão geral" },
@@ -19,6 +20,7 @@ export function Topo({ ativa }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo-verifica-processo.svg" alt="Verifica Processo" />
         <span>Dashboard</span>
+        <Notificacoes />
       </div>
       <nav className="abas">
         {ABAS.map((a) =>

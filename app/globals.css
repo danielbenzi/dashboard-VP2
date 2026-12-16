@@ -378,3 +378,121 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- iPhone / app instalado ---------- */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+/* margens seguras: notch, ilha dinâmica e barra de início */
+.wrap {
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: max(64px, calc(env(safe-area-inset-bottom) + 24px));
+}
+@media (display-mode: standalone) {
+  .wrap {
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+}
+
+/* Notificações no topo */
+.marca {
+  flex-wrap: wrap;
+}
+.notif {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  position: relative;
+}
+.marca .notif span {
+  border-left: none;
+  padding-left: 0;
+}
+.notif-on {
+  color: var(--green) !important;
+  font-weight: 600;
+}
+.notif-msg {
+  font-size: 12px;
+  color: var(--muted);
+}
+.notif-ajuda {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 10;
+  width: min(300px, calc(100vw - 32px));
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgba(44, 49, 140, 0.12);
+}
+
+@media (max-width: 640px) {
+  .wrap {
+    padding-top: 16px;
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .marca img {
+    height: 30px;
+  }
+  /* abas roláveis de lado, sem quebrar linha */
+  .abas {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+    margin-left: calc(-1 * max(14px, env(safe-area-inset-left)));
+    margin-right: calc(-1 * max(14px, env(safe-area-inset-right)));
+    padding: 0 max(14px, env(safe-area-inset-left));
+  }
+  .abas::-webkit-scrollbar {
+    display: none;
+  }
+  .abas .aba {
+    white-space: nowrap;
+    padding: 10px 12px;
+  }
+  /* 16px nos campos: abaixo disso o iPhone dá zoom ao tocar */
+  .controls select,
+  .controls input,
+  .input-dia,
+  input,
+  select {
+    font-size: 16px;
+  }
+  .btn,
+  .btn-dia {
+    min-height: 36px;
+  }
+  .topbar {
+    margin-bottom: 16px;
+  }
+  .title h1 {
+    font-size: 20px;
+  }
+  .card {
+    padding: 12px 12px 14px;
+  }
+  .table-scroll,
+  .table-card {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+@media (display-mode: standalone) and (max-width: 640px) {
+  .wrap {
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+}

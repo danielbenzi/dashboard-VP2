@@ -1,0 +1,11 @@
+{
+  "crons": [
+    { "path": "/api/push/cron", "schedule": "5 11 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 14 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 16 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 18 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 20 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 22 * * *" },
+    { "path": "/api/push/cron", "schedule": "5 0 * * *" }
+  ]
+}
