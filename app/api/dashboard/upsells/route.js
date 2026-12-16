@@ -23,11 +23,12 @@
 //
 // Só contagens e valores saem daqui; nenhum dado de cliente.
 
+import { comCache } from "../../../lib/cacheRota";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const TZ = "America/Sao_Paulo";
 const VIEW = process.env.DB_PAID_VIEW || "public.vw_transactions_paid";
@@ -132,7 +133,7 @@ export function montaUpsells(linhas) {
   };
 }
 
-export async function GET(request) {
+async function gerar(request) {
   const semCache = { "Cache-Control": "no-store" };
   if (!process.env.DATABASE_URL) {
     return NextResponse.json({ erro: "DATABASE_URL não configurada." }, { status: 400, headers: semCache });
@@ -151,6 +152,7 @@ export async function GET(request) {
   const client = new Client({
     connectionString: process.env.DATABASE_URL,
     ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
+    statement_timeout: 120000,
   });
   try {
     await client.connect();
@@ -181,3 +183,6 @@ export async function GET(request) {
     await client.end().catch(() => {});
   }
 }
+
+// Cache curto e uma consulta só por período: ver app/lib/cacheRota.js.
+export const GET = comCache(gerar);

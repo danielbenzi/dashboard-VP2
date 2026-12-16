@@ -17,11 +17,12 @@
 // Nada de dado pessoal sai daqui: só contagens, valores, canal, campanha de
 // e-mail/WhatsApp e produto.
 
+import { comCache } from "../../../lib/cacheRota";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const TZ = "America/Sao_Paulo";
 const listaEnv = (n, p) =>
@@ -152,7 +153,7 @@ export function montaCanais(linhas, anteriores) {
   };
 }
 
-export async function GET(request) {
+async function gerar(request) {
   const { searchParams } = new URL(request.url);
   const semCache = { "Cache-Control": "no-store" };
   if (!process.env.DATABASE_URL) {
@@ -199,3 +200,6 @@ export async function GET(request) {
     await client.end().catch(() => {});
   }
 }
+
+// Cache curto e uma consulta só por período: ver app/lib/cacheRota.js.
+export const GET = comCache(gerar);

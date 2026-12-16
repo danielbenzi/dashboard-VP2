@@ -17,7 +17,7 @@ import { enviaTodos, gravaEstado, leEstado, pushConfigurado } from "../../../lib
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const TZ = "America/Sao_Paulo";
 const ROAS_ALVO = Number(process.env.ROAS_ALVO || 1.4) || 1.4;

@@ -1,8 +1,9 @@
+import { comCache } from "../../lib/cacheRota";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const WINDSOR_BASE = "https://connectors.windsor.ai/google_ads";
 const ABACATE_V2 = "https://api.abacatepay.com/v2";
@@ -2791,7 +2792,7 @@ async function handleRepeat(searchParams) {
   }
 }
 
-export async function GET(request) {
+async function gerar(request) {
   const { searchParams } = new URL(request.url);
   const from = searchParams.get("from") || firstOfMonthISO();
   const to = searchParams.get("to") || todayISO();
@@ -3183,3 +3184,6 @@ export async function GET(request) {
     headers: { "Cache-Control": "no-store" },
   });
 }
+
+// Cache curto e uma consulta só por período: ver app/lib/cacheRota.js.
+export const GET = comCache(gerar);

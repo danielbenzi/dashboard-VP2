@@ -26,11 +26,12 @@
 //   DB_PRODUTO_COL       = nome da coluna de produto, se não for detectada
 //   PRODUTOS_MAX_DIAS_CLIQUE = 14  (acima disso não cruza com campanha)
 
+import { comCache } from "../../../lib/cacheRota";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const TZ = "America/Sao_Paulo";
 const listaEnv = (n, p) =>
@@ -414,7 +415,7 @@ export function montaProdutos(linhas, mapa, anteriorLinhas) {
 
 // ---------------------------------------------------------------- handler
 
-export async function GET(request) {
+async function gerar(request) {
   const { searchParams } = new URL(request.url);
   const semCache = { "Cache-Control": "no-store" };
   if (!process.env.DATABASE_URL) {
@@ -550,3 +551,6 @@ export async function GET(request) {
     await client.end().catch(() => {});
   }
 }
+
+// Cache curto e uma consulta só por período: ver app/lib/cacheRota.js.
+export const GET = comCache(gerar);
