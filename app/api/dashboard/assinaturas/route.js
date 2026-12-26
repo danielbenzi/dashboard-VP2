@@ -166,6 +166,7 @@ export function montaAssinaturas(subs, produtos, de, ate) {
   let mrrEncerradas = 0;
   let pedidosCancelamento = 0;
   let ativasNoInicio = 0;
+  let saidasDaBase = 0;
 
   for (const s of subs) {
     porStatus.set(s.status, (porStatus.get(s.status) || 0) + 1);
@@ -197,6 +198,8 @@ export function montaAssinaturas(subs, produtos, de, ate) {
     }
     if (noPeriodo(s.ended_at)) {
       encerradas++;
+      // quem entrou e saiu dentro do período não estava na base do churn
+      if (s.created < ini) saidasDaBase++;
       mrrEncerradas += mensal;
       p.encerradas++;
       const d = dias.get(diaLocal(s.ended_at));
@@ -236,7 +239,8 @@ export function montaAssinaturas(subs, produtos, de, ate) {
       ativasNoInicio,
       // Churn só existe com base. Período que começa antes da primeira
       // assinatura daria divisão por zero, então vira null.
-      churn: ativasNoInicio > 0 ? encerradas / ativasNoInicio : null,
+      saidasDaBase,
+      churn: ativasNoInicio > 0 ? saidasDaBase / ativasNoInicio : null,
     },
     planos,
     status,
@@ -541,6 +545,22 @@ export function montaPix(monitorBruto, planosBruto) {
   return { subs, produtos };
 }
 
+// Assinaturas do Stripe que o nosso banco já dá como canceladas. Se alguma
+// segue ativa lá, o cartão do cliente ainda vai ser cobrado.
+const SQL_CANCELADAS_NO_BANCO = `
+  SELECT external_subscription_id AS id FROM public.user_subscriptions
+   WHERE status = 'cancelled' AND external_subscription_id LIKE 'sub\\_%'
+  UNION
+  SELECT external_subscription_id FROM public.monitor_subscriptions
+   WHERE status = 'cancelled' AND external_subscription_id LIKE 'sub\\_%'`;
+
+export function canceladasSoAqui(stripeSubs, idsCancelados) {
+  const ids = new Set(idsCancelados);
+  return stripeSubs.filter(
+    (s) => RENDE.has(s.status) && ids.has(s.id) && !s.cancel_at_period_end && !s.cancel_at
+  );
+}
+
 async function leAssinaturasPix() {
   const { Client } = await import("pg");
   const client = new Client({
@@ -552,7 +572,8 @@ async function leAssinaturasPix() {
   try {
     const monitor = await client.query(SQL_PIX_MONITOR, [STATUS_PAGOS]);
     const planos = await client.query(SQL_PIX_PLANOS);
-    return montaPix(monitor.rows, planos.rows);
+    const canceladas = await client.query(SQL_CANCELADAS_NO_BANCO);
+    return { ...montaPix(monitor.rows, planos.rows), canceladas: canceladas.rows.map((r) => r.id) };
   } finally {
     await client.end().catch(() => {});
   }
@@ -562,6 +583,37 @@ async function leAssinaturasPix() {
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
+  // DIAGNÓSTICO TEMPORÁRIO: só contagens. O Pix Automático entra nas transações?
+  if (searchParams.get("debug") === "pixauto") {
+    const { Client } = await import("pg");
+    const client = new Client({
+      connectionString: process.env.DATABASE_URL,
+      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
+      statement_timeout: 18000,
+    });
+    await client.connect();
+    const o = `WITH o AS (
+      SELECT 'plano' AS tipo, order_id::text AS oid, pix_order_id::text AS pid, user_id::text AS uid, amount_cents, COALESCE(paid_at, created_at) AS em FROM public.subscription_checkout_orders WHERE status='paid' AND payment_method='pix_auto'
+      UNION ALL SELECT 'monitor', order_id::text, pix_order_id::text, user_id::text, amount_cents, COALESCE(paid_at, created_at) FROM public.monitor_checkout_orders WHERE status='paid' AND payment_method='pix_auto')`;
+    const q = {
+      porUsuario: [`${o} SELECT o.tipo, count(*)::int AS pedidos, sum(o.amount_cents)::int AS centavos,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.uid AND t.amount=o.amount_cents AND lower(btrim(t.status))=ANY($1::text[]) AND t."createdAt" BETWEEN o.em-interval '2 days' AND o.em+interval '2 days'))::int AS com_transacao_mesmo_valor,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.uid))::int AS usuario_tem_alguma_transacao
+          FROM o GROUP BY 1`, [STATUS_PAGOS]],
+      porMetadata: [`${o} SELECT o.tipo, count(DISTINCT o.oid)::int AS pedidos_citados, count(DISTINCT t.id)::int AS transacoes, string_agg(DISTINCT lower(t.status), ',') AS status
+          FROM o JOIN public.transactions t ON t."createdAt" BETWEEN o.em-interval '2 days' AND o.em+interval '2 days' AND (t."orderId"=o.oid OR t."orderId"=o.pid OR t.metadata::text LIKE '%'||o.oid||'%') GROUP BY 1`, []],
+      controleCartao: [`SELECT count(*)::int AS pedidos, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."orderId"=o.order_id::text AND lower(btrim(t.status))=ANY($1::text[])))::int AS com_transacao FROM public.subscription_checkout_orders o WHERE status='paid' AND payment_method='subscription'`, [STATUS_PAGOS]],
+      controleCartaoUsuario: [`SELECT count(*)::int AS pedidos, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.user_id::text AND t.amount=o.amount_cents AND lower(btrim(t.status))=ANY($1::text[]) AND t."createdAt" BETWEEN o.created_at-interval '2 days' AND o.created_at+interval '2 days'))::int AS com_transacao FROM public.subscription_checkout_orders o WHERE status='paid' AND payment_method='subscription'`, [STATUS_PAGOS]],
+      cicloWoovi: [`SELECT status, count(*)::int AS n, min(created_at)::date AS de, min(current_period_end)::date AS primeiro_fim FROM public.user_subscriptions WHERE external_subscription_id ILIKE 'woov%' GROUP BY 1`, []],
+    };
+    const out = {};
+    try {
+      for (const [k, [sql, args]] of Object.entries(q)) {
+        try { out[k] = (await client.query(sql, args)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
+      }
+    } finally { await client.end().catch(() => {}); }
+    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
+  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
@@ -638,10 +690,22 @@ export async function GET(request) {
       return { ...b.agora, ...b.movimento };
     };
     bloco.porMeio = {
+      // o que cobra sozinho: é o MRR de verdade
+      recorrente: resumoMeio([...stripeSubs, ...pix.subs.filter((s) => s.meio === "pix_auto")]),
       cartao: resumoMeio(stripeSubs),
       pixAuto: resumoMeio(pix.subs.filter((s) => s.meio === "pix_auto")),
       pixAvulso: resumoMeio(pix.subs.filter((s) => s.meio === "pix_avulso")),
     };
+    const reais = (v) => r2(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    const soltas = canceladasSoAqui(stripeSubs, pix.canceladas || []);
+    if (soltas.length) {
+      avisos.push(
+        `${soltas.length} assinatura(s) cancelada(s) no nosso sistema seguem ativas no Stripe e vão ` +
+          `cobrar o cartão de novo: ` +
+          soltas.map((s) => `${s.id} (${reais(mensalDaAssinatura(s))} por mês)`).join(", ") +
+          `. Elas ainda entram no MRR. Confira e cancele no Stripe.`
+      );
+    }
     const caixa = montaCaixa(fats.itens);
     const mensal = montaMensal(subs.itens, produtos, hoje);
 

@@ -183,7 +183,7 @@ const METRICAS_MENSAIS = [
   { chave: "ativas", rot: "Ativas no fim do mês", fmt: fmtNum },
   { chave: "novas", rot: "Novas", fmt: fmtNum },
   { chave: "encerradas", rot: "Encerradas", fmt: fmtNum },
-  { chave: "mrr", rot: "MRR", fmt: fmtMoney },
+  { chave: "mrr", rot: "Valor por mês", fmt: fmtMoney },
 ];
 const fmtMes = (m) =>
   new Date(`${m}-15T12:00:00Z`)
@@ -251,8 +251,8 @@ function MesAMes({ mensal }) {
           </table>
         </div>
         <div className="legend" style={{ display: "block", marginTop: 10, lineHeight: 1.5 }}>
-          Desde a primeira assinatura, sem depender do período escolhido acima. Ativas e MRR
-          são a foto do último dia de cada mês; no mês corrente, a de agora. Aqui &quot;ativa&quot;
+          Desde a primeira assinatura, sem depender do período escolhido acima. Ativas e valor
+          por mês (com o Pix avulso incluído) são a foto do último dia de cada mês; no mês corrente, a de agora. Aqui &quot;ativa&quot;
           é toda assinatura ainda não encerrada naquela data.
         </div>
       </div>
@@ -310,6 +310,9 @@ function Conteudo() {
 
   const a = d?.agora;
   const m = d?.movimento;
+  // o que cobra sozinho (cartão + Pix Automático) e o Pix avulso, separados
+  const rec = d?.porMeio?.recorrente;
+  const avulso = d?.porMeio?.pixAvulso;
   const c = d?.caixa;
   const periodo = d ? `${fmtDia(d.periodo.de)} a ${fmtDia(d.periodo.ate)}` : "";
 
@@ -328,21 +331,15 @@ function Conteudo() {
             <Card
               label="Assinaturas ativas"
               value={fmtNum(a.ativas)}
-              sub={`${fmtNum(a.emAtraso)} em atraso · ${fmtNum(a.emTeste)} em teste`}
+              sub={`${fmtNum(rec.ativas)} cobram sozinhas (${fmtNum(a.emAtraso)} em atraso) · ${fmtNum(avulso.ativas)} Pix avulso`}
             />
             <Card
               label="Receita recorrente (MRR)"
-              value={fmtMoney(a.mrr)}
-              sub={
-                d.porMeio
-                  ? `${fmtMoney(d.porMeio.cartao.mrr + d.porMeio.pixAuto.mrr)} cobram sozinhos · ${fmtMoney(
-                      d.porMeio.pixAvulso.mrr
-                    )} são Pix avulso`
-                  : "por mês, se nada mudar"
-              }
+              value={fmtMoney(rec.mrr)}
+              sub={`cartão + Pix Automático · fora ${fmtMoney(avulso.mrr)} por mês de Pix avulso`}
               cor="var(--green)"
             />
-            <Card label="Ticket mensal" value={fmtMoney(a.ticketMensal)} sub="MRR ÷ ativas" />
+            <Card label="Ticket mensal" value={fmtMoney(rec.ticketMensal)} sub="MRR ÷ as que cobram sozinhas" />
             <Card
               label="Cancelamento marcado"
               value={fmtNum(a.aCancelar)}
@@ -352,12 +349,12 @@ function Conteudo() {
           </div>
           {d.porMeio && (
             <div className="table-card table-scroll" style={{ marginTop: 12 }}>
-              <table>
+              <table className="day-table">
                 <thead>
                   <tr>
                     <th>Meio de pagamento</th>
                     <th>Ativas</th>
-                    <th>MRR</th>
+                    <th>Valor por mês</th>
                     <th>Ticket mensal</th>
                     <th>Novas no período</th>
                     <th>Encerradas no período</th>
@@ -390,8 +387,9 @@ function Conteudo() {
             que estão em atraso enquanto o Stripe ainda tenta cobrar. No Pix, uma assinatura conta
             como ativa até o fim do período pago (com 3 dias de folga para a renovação cair) e,
             se não renovar, encerra nessa data; uma renovação que abre um registro novo em até 15
-            dias conta como a mesma assinatura. O MRR converte cada ciclo (2 meses, trimestral,
-            anual) para o equivalente por mês e usa o preço cheio, sem cupons.
+            dias conta como a mesma assinatura. O MRR soma só o que cobra sozinho; o valor
+            por mês das tabelas inclui o Pix avulso e converte cada ciclo (2 meses, trimestral,
+            anual) para o equivalente por mês, pelo preço cheio, sem cupons.
           </div>
 
           <div className="section-title">
@@ -459,13 +457,13 @@ function Conteudo() {
               <Card
                 label="Novas"
                 value={fmtNum(m.novas)}
-                sub={`+ ${fmtMoney(m.mrrNovas)} de MRR`}
+                sub={`${fmtNum(rec.novas)} recorrentes · ${fmtNum(avulso.novas)} Pix avulso`}
                 cor="var(--green)"
               />
               <Card
                 label="Encerradas"
                 value={fmtNum(m.encerradas)}
-                sub={`− ${fmtMoney(m.mrrEncerradas)} de MRR`}
+                sub={`${fmtNum(rec.encerradas)} recorrentes · ${fmtNum(avulso.encerradas)} Pix avulso`}
                 cor={m.encerradas > 0 ? "var(--red)" : undefined}
               />
               <Card
@@ -475,12 +473,12 @@ function Conteudo() {
                 cor={m.saldo > 0 ? "var(--green)" : m.saldo < 0 ? "var(--red)" : undefined}
               />
               <Card
-                label="Churn"
-                value={fmtPct(m.churn)}
+                label="Churn (recorrentes)"
+                value={fmtPct(rec.churn)}
                 sub={
-                  m.churn == null
+                  rec.churn == null
                     ? "sem assinantes no início do período"
-                    : `${fmtNum(m.encerradas)} de ${fmtNum(m.ativasNoInicio)} que já assinavam`
+                    : `${fmtNum(rec.saidasDaBase)} de ${fmtNum(rec.ativasNoInicio)} recorrentes que já assinavam`
                 }
               />
               <Card
@@ -539,8 +537,8 @@ function Conteudo() {
                     <th>Plano</th>
                     <th>Preço</th>
                     <th>Ativas</th>
-                    <th>MRR</th>
-                    <th>% do MRR</th>
+                    <th>Valor por mês</th>
+                    <th>% do valor</th>
                     <th>Novas</th>
                     <th>Encerradas</th>
                     <th>Cancel. marcado</th>
@@ -579,7 +577,8 @@ function Conteudo() {
               </table>
             </div>
             <div className="legend" style={{ display: "block", marginTop: 10 }}>
-              Novas e encerradas são do período {periodo}; ativas e MRR são de agora.
+              Novas e encerradas são do período {periodo}; ativas e valor por mês são de agora e incluem o
+              Pix avulso.
             </div>
           </div>
 
