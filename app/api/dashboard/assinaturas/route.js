@@ -568,21 +568,24 @@ export async function GET(request) {
     await client.connect();
     const base = `WITH b AS (${SQL_PIX_MONITOR})`;
     const pg = [STATUS_PAGOS];
+    const pagoDe = `LEFT JOIN LATERAL (SELECT to_jsonb(t) AS j, t.amount FROM public.transactions t WHERE t."orderId"=s.order_id::text AND lower(btrim(t.status))=ANY($1::text[]) ORDER BY t."createdAt" DESC LIMIT 1) x ON true`;
     const consultas = {
-      renovacoes: [`SELECT r.billing_mode, count(*)::int AS n, count(DISTINCT r.subscription_id)::int AS assinaturas, min(r.created_at)::date AS de, max(r.created_at)::date AS ate,
-                  count(*) FILTER (WHERE r.period_end > now())::int AS vigentes,
-                  count(*) FILTER (WHERE r.period_start > s.created_at + interval '20 days')::int AS segundo_ciclo,
-                  count(*) FILTER (WHERE s.expires_at < r.period_end - interval '3 days')::int AS validade_nao_esticada,
-                  count(*) FILTER (WHERE s.id IS NULL)::int AS sem_assinatura
-                  FROM public.monitor_subscription_renewals r LEFT JOIN public.monitor_subscriptions s ON s.id=r.subscription_id GROUP BY 1`],
-      depoisDoPix: [`${base} SELECT count(*)::int AS pix2_vencidas,
-                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.monitor_subscriptions c WHERE c.user_id=s.user_id AND c.product_type_id=s.product_type_id AND c.billing_mode='subscription_monthly' AND c.created_at>s.created_at))::int AS foi_para_cartao,
-                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.monitor_subscriptions c WHERE c.user_id=s.user_id AND c.id<>s.id AND c.billing_mode LIKE 'pix%' AND c.created_at>s.created_at))::int AS novo_pix,
-                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.user_subscriptions u WHERE u.user_id::text=s.user_id::text AND u.created_at>s.created_at))::int AS foi_para_plano
-                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id WHERE s.status='expired'`, pg],
-      planosAutoVencidos: [`SELECT left(coalesce(external_subscription_id,''),4) AS ext, billing_cycle, count(*)::int AS n, min(created_at)::date AS de, min(current_period_end)::date AS primeiro_fim FROM public.user_subscriptions WHERE status='active' GROUP BY 1,2`],
-      ativasSoNoBanco: [`SELECT count(*)::int AS n, string_agg(DISTINCT left(external_subscription_id,4), ',') AS pref FROM public.user_subscriptions WHERE status='active' AND external_subscription_id LIKE 'sub_%'`],
-      canceladasNoBanco: [`SELECT external_subscription_id AS id, plan_id, status, cancelled_at, current_period_end, updated_at FROM public.user_subscriptions WHERE external_subscription_id LIKE 'sub\\_%' AND plan_id IN ('pf-teste','emp-escritorio')`],
+      colunasTx: [`SELECT string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema='public' AND table_name='transactions'`],
+      // só chaves de gateway/meio de pagamento, valor cortado em 24 caracteres
+      gatewayMonitor: [`${base} SELECT b.modo, (b.fim IS NULL) AS aberta, k, left(COALESCE(x.j->>k, CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN x.j->'metadata'->>k END),24) AS v,
+                  count(*)::int AS n, sum(x.amount)::bigint AS centavos, min(to_timestamp(b.criada))::date AS de, max(to_timestamp(b.criada))::date AS ate
+                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id ${pagoDe}, unnest(ARRAY['provider','gateway','source','psp','paymentMethod','payment_method','method']) k
+                  WHERE COALESCE(x.j->>k, CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN x.j->'metadata'->>k END) IS NOT NULL
+                  GROUP BY 1,2,3,4 ORDER BY 3,1,2,5 DESC`, pg],
+      gatewayPorMes: [`${base} SELECT to_char(to_timestamp(b.criada) AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS mes,
+                  left(COALESCE(x.j->>'provider',x.j->>'gateway',CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN COALESCE(x.j->'metadata'->>'provider',x.j->'metadata'->>'source') END,'?'),24) AS gw, b.modo, count(*)::int AS n, sum(x.amount)::bigint AS centavos
+                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id ${pagoDe} GROUP BY 1,2,3 ORDER BY 1,2`, pg],
+      pedidosPlanosPix: [`SELECT payment_method, left(regexp_replace(COALESCE(pix_order_id,''),'[0-9].*$',''),16) AS prefixo, k, left(metadata->>k,24) AS v, count(*)::int AS n FROM public.subscription_checkout_orders LEFT JOIN LATERAL unnest(ARRAY['provider','gateway','source','psp']) k ON metadata ? k WHERE status='paid' AND payment_method LIKE 'pix%' GROUP BY 1,2,3,4`],
+      planosNaTx: [`SELECT o.payment_method, left(COALESCE(x.j->>'provider',x.j->>'gateway',CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN COALESCE(x.j->'metadata'->>'provider',x.j->'metadata'->>'source') END,'sem transacao'),24) AS gw, count(*)::int AS n, sum(o.amount_cents)::bigint AS centavos
+                  FROM public.subscription_checkout_orders o LEFT JOIN LATERAL (SELECT to_jsonb(t) AS j FROM public.transactions t WHERE t."orderId" IN (o.order_id::text, o.pix_order_id::text) AND lower(btrim(t.status))=ANY($1::text[]) LIMIT 1) x ON true
+                  WHERE o.status='paid' AND o.payment_method LIKE 'pix%' GROUP BY 1,2`, pg],
+      gatewayGeral: [`SELECT to_char("createdAt",'YYYY-MM') AS mes, left(COALESCE(to_jsonb(t)->>'provider',to_jsonb(t)->>'gateway',CASE WHEN jsonb_typeof(to_jsonb(t)->'metadata')='object' THEN COALESCE(to_jsonb(t)->'metadata'->>'provider',to_jsonb(t)->'metadata'->>'source') END,'?'),24) AS gw, count(*)::int AS n, sum(amount)::bigint AS centavos
+                  FROM public.transactions t WHERE "createdAt">=now()-interval '7 days' AND lower(btrim(status))=ANY($1::text[]) GROUP BY 1,2 ORDER BY 3 DESC LIMIT 20`, pg],
     };
     const out = {};
     try {
