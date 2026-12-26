@@ -10,6 +10,7 @@ const ABAS = [
   { href: "/campanhas", rot: "Campanhas" },
   { href: "/produtos", rot: "Produtos" },
   { href: "/assinaturas", rot: "Assinaturas" },
+  { href: "/reembolsos", rot: "Reembolsos" },
   { href: "/disparos", rot: "Disparos" },
 ];
 
