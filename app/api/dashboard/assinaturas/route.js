@@ -557,6 +557,54 @@ async function leAssinaturasPix() {
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
+  // DIAGNÓSTICO TEMPORÁRIO: só nomes de coluna e contagens, nenhum dado de cliente.
+  if (searchParams.get("debug") === "confere") {
+    const { Client } = await import("pg");
+    const client = new Client({
+      connectionString: process.env.DATABASE_URL,
+      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
+      statement_timeout: 12000,
+    });
+    await client.connect();
+    const base = `WITH b AS (${SQL_PIX_MONITOR})`;
+    const pg = [STATUS_PAGOS];
+    const consultas = {
+      colunas: [`SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns
+                  WHERE table_schema='public' AND table_name IN ('monitor_subscriptions','monitor_subscription_renewals','monitor_checkout_orders','user_subscriptions','subscription_checkout_orders') GROUP BY 1`],
+      monitorPorStatus: [`${base} SELECT s.status, s.source, b.modo, (b.fim IS NULL) AS aberta, count(*)::int AS n, count(b.valor)::int AS com_valor,
+                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."orderId"=s.order_id::text AND lower(btrim(t.status))=ANY($1::text[])))::int AS com_pagamento,
+                  count(*) FILTER (WHERE s.expires_at IS NULL)::int AS sem_validade,
+                  count(*) FILTER (WHERE s.cancelled_at < s.expires_at - interval '1 day')::int AS cancelada_antes_do_fim_pago,
+                  count(*) FILTER (WHERE s.cancelled_at < s.expires_at - interval '1 day' AND s.expires_at > now())::int AS cancelada_ainda_paga
+                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id GROUP BY 1,2,3,4 ORDER BY n DESC`, pg],
+      duracao: [`${base} SELECT b.modo, s.status, width_bucket((extract(epoch FROM s.expires_at)-b.criada)/86400, 0, 120, 12)*10 AS ate_dias, count(*)::int AS n
+                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id GROUP BY 1,2,3 ORDER BY 1,2,3`, pg],
+      encerradasPorMes: [`${base} SELECT to_char(to_timestamp(b.fim) AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS mes, s.status, s.source, count(*)::int AS n, round(avg((b.fim-b.criada)/86400.0),1) AS dias_medios
+                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id WHERE b.fim IS NOT NULL GROUP BY 1,2,3 ORDER BY 1`, pg],
+      abertasSimultaneas: [`${base}, g AS (SELECT grupo, count(*) AS n FROM b WHERE fim IS NULL GROUP BY 1)
+                  SELECT n::int AS abertas_no_mesmo_cliente, count(*)::int AS clientes FROM g GROUP BY 1 ORDER BY 1`, pg],
+      distintasPorColuna: [`${base}, m AS (SELECT grupo FROM b WHERE fim IS NULL GROUP BY 1 HAVING count(*)>1),
+                  x AS (SELECT b.grupo, e.key, e.value FROM b JOIN m USING (grupo) JOIN public.monitor_subscriptions s ON s.id=b.id, jsonb_each_text(to_jsonb(s)) e WHERE b.fim IS NULL)
+                  SELECT key, count(*) FILTER (WHERE d>1)::int AS grupos_com_valor_diferente, count(*)::int AS grupos FROM (SELECT grupo, key, count(DISTINCT value) AS d FROM x GROUP BY 1,2) z GROUP BY 1 ORDER BY 2 DESC`, pg],
+      emSequencia: [`${base}, o AS (SELECT *, lag(fim) OVER w AS fim_ant, lag(id) OVER w AS id_ant FROM b WINDOW w AS (PARTITION BY grupo ORDER BY criada))
+                  SELECT CASE WHEN id_ant IS NULL THEN 'primeira' WHEN fim_ant IS NULL THEN 'anterior ainda aberta' WHEN criada<fim_ant-86400*3 THEN 'sobrepoe' WHEN criada<=fim_ant+86400*15 THEN 'renovacao' ELSE 'voltou depois' END AS caso, count(*)::int AS n FROM o GROUP BY 1`, pg],
+      renovacoes: [`SELECT billing_mode, status, count(*)::int AS n, min(created_at)::date AS de, max(created_at)::date AS ate FROM public.monitor_subscription_renewals GROUP BY 1,2 ORDER BY n DESC`],
+      naoContadas: [`SELECT billing_mode, source, status, left(coalesce(external_subscription_id,''),4) AS ext, count(*)::int AS n, count(*) FILTER (WHERE expires_at>now() OR expires_at IS NULL)::int AS vigentes
+                  FROM public.monitor_subscriptions WHERE billing_mode NOT LIKE 'pix%' OR billing_mode IS NULL GROUP BY 1,2,3,4 ORDER BY n DESC`],
+      planos: [`SELECT plan_id, status, billing_cycle, left(coalesce(external_subscription_id,''),4) AS ext, count(*)::int AS n,
+                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.subscription_checkout_orders o WHERE to_jsonb(o)->>'user_id'=u.user_id::text AND o.plan_id=u.plan_id AND lower(o.status)=ANY($1::text[])))::int AS com_pedido_pago,
+                  count(*) FILTER (WHERE current_period_end<now())::int AS vencidas FROM public.user_subscriptions u GROUP BY 1,2,3,4 ORDER BY n DESC`, pg],
+      pedidosPlanos: [`SELECT plan_id, billing_cycle, payment_method, status, amount_cents, count(*)::int AS n FROM public.subscription_checkout_orders WHERE lower(status)=ANY($1::text[]) GROUP BY 1,2,3,4,5 ORDER BY n DESC`, pg],
+      pedidosMonitor: [`SELECT product_code, payment_method, status, amount_cents, count(*)::int AS n FROM public.monitor_checkout_orders WHERE lower(status)=ANY($1::text[]) GROUP BY 1,2,3,4 ORDER BY n DESC`, pg],
+    };
+    const out = {};
+    try {
+      for (const [k, [sql, args]] of Object.entries(consultas)) {
+        try { out[k] = (await client.query(sql, args)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
+      }
+    } finally { await client.end().catch(() => {}); }
+    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
+  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
