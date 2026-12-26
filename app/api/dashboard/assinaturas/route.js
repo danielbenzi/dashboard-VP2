@@ -583,32 +583,6 @@ async function leAssinaturasPix() {
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
-  // DIAGNÓSTICO TEMPORÁRIO: só contagens. O Pix Automático entra nas transações?
-  if (searchParams.get("debug") === "pixauto") {
-    const { Client } = await import("pg");
-    const client = new Client({
-      connectionString: process.env.DATABASE_URL,
-      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
-      statement_timeout: 18000,
-    });
-    await client.connect();
-    const prov = `COALESCE(t.metadata::jsonb->>'provider', t.metadata::jsonb->>'source', '?')`;
-    const jan = `t."createdAt" >= timestamp '2026-11-27 03:00:00' AND lower(btrim(t.status))=ANY($1::text[])`;
-    const q = {
-      stripePorValor: [`SELECT t.amount, count(*)::int AS n, count(*) FILTER (WHERE t."isSubscriptionCredit")::int AS credito FROM public.transactions t WHERE ${jan} AND upper(${prov})='STRIPE' GROUP BY 1 ORDER BY 2 DESC LIMIT 40`, [STATUS_PAGOS]],
-      precosDePlanoPorGateway: [`SELECT t.amount, left(${prov},16) AS gw, count(*)::int AS n FROM public.transactions t WHERE ${jan} AND t.amount IN (6990,12990,79990,1890,1990,2990,1590) GROUP BY 1,2 ORDER BY 1,3 DESC`, [STATUS_PAGOS]],
-      chavesStripe: [`SELECT k, count(*)::int AS n FROM public.transactions t, jsonb_object_keys(t.metadata::jsonb) k WHERE ${jan} AND upper(${prov})='STRIPE' GROUP BY 1 ORDER BY 2 DESC LIMIT 60`, [STATUS_PAGOS]],
-      citaAssinatura: [`SELECT count(*)::int AS total, count(*) FILTER (WHERE t.metadata::text ~ 'sub_1')::int AS cita_sub, count(*) FILTER (WHERE t.metadata::text ~ 'in_1')::int AS cita_fatura, COALESCE(sum(t.amount) FILTER (WHERE t.metadata::text ~ '(sub|in)_1'),0)::bigint AS centavos_citados, sum(t.amount)::bigint AS centavos FROM public.transactions t WHERE ${jan} AND upper(${prov})='STRIPE'`, [STATUS_PAGOS]],
-      naView: [`SELECT count(*)::int AS pix_auto, count(v."orderId")::int AS na_view FROM (SELECT t."orderId" FROM public.transactions t WHERE t."createdAt" >= timestamp '2026-12-01' AND lower(btrim(t.status))=ANY($1::text[]) AND EXISTS (SELECT 1 FROM public.subscription_checkout_orders o WHERE o.payment_method='pix_auto' AND o.status='paid' AND (t."orderId"=o.order_id::text OR t."orderId"=o.pix_order_id::text OR t.metadata::text LIKE '%'||o.order_id::text||'%'))) x LEFT JOIN public.vw_transactions_paid v ON v."orderId"=x."orderId"`, [STATUS_PAGOS]],
-    };
-    const out = {};
-    try {
-      for (const [k, [sql, args]] of Object.entries(q)) {
-        try { out[k] = (await client.query(sql, args)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
-      }
-    } finally { await client.end().catch(() => {}); }
-    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
-  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
