@@ -592,19 +592,14 @@ export async function GET(request) {
       statement_timeout: 18000,
     });
     await client.connect();
-    const o = `WITH o AS (
-      SELECT 'plano' AS tipo, order_id::text AS oid, pix_order_id::text AS pid, user_id::text AS uid, amount_cents, COALESCE(paid_at, created_at) AS em FROM public.subscription_checkout_orders WHERE status='paid' AND payment_method='pix_auto'
-      UNION ALL SELECT 'monitor', order_id::text, pix_order_id::text, user_id::text, amount_cents, COALESCE(paid_at, created_at) FROM public.monitor_checkout_orders WHERE status='paid' AND payment_method='pix_auto')`;
+    const prov = `COALESCE(t.metadata::jsonb->>'provider', t.metadata::jsonb->>'source', '?')`;
+    const jan = `t."createdAt" >= timestamp '2026-11-27 03:00:00' AND lower(btrim(t.status))=ANY($1::text[])`;
     const q = {
-      porUsuario: [`${o} SELECT o.tipo, count(*)::int AS pedidos, sum(o.amount_cents)::int AS centavos,
-          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.uid AND t.amount=o.amount_cents AND lower(btrim(t.status))=ANY($1::text[]) AND t."createdAt" BETWEEN o.em-interval '2 days' AND o.em+interval '2 days'))::int AS com_transacao_mesmo_valor,
-          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.uid))::int AS usuario_tem_alguma_transacao
-          FROM o GROUP BY 1`, [STATUS_PAGOS]],
-      porMetadata: [`${o} SELECT o.tipo, count(DISTINCT o.oid)::int AS pedidos_citados, count(DISTINCT t.id)::int AS transacoes, string_agg(DISTINCT lower(t.status), ',') AS status
-          FROM o JOIN public.transactions t ON t."createdAt" BETWEEN o.em-interval '2 days' AND o.em+interval '2 days' AND (t."orderId"=o.oid OR t."orderId"=o.pid OR t.metadata::text LIKE '%'||o.oid||'%') GROUP BY 1`, []],
-      controleCartao: [`SELECT count(*)::int AS pedidos, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."orderId"=o.order_id::text AND lower(btrim(t.status))=ANY($1::text[])))::int AS com_transacao FROM public.subscription_checkout_orders o WHERE status='paid' AND payment_method='subscription'`, [STATUS_PAGOS]],
-      controleCartaoUsuario: [`SELECT count(*)::int AS pedidos, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM public.transactions t WHERE t."userId"::text=o.user_id::text AND t.amount=o.amount_cents AND lower(btrim(t.status))=ANY($1::text[]) AND t."createdAt" BETWEEN o.created_at-interval '2 days' AND o.created_at+interval '2 days'))::int AS com_transacao FROM public.subscription_checkout_orders o WHERE status='paid' AND payment_method='subscription'`, [STATUS_PAGOS]],
-      cicloWoovi: [`SELECT status, count(*)::int AS n, min(created_at)::date AS de, min(current_period_end)::date AS primeiro_fim FROM public.user_subscriptions WHERE external_subscription_id ILIKE 'woov%' GROUP BY 1`, []],
+      stripePorValor: [`SELECT t.amount, count(*)::int AS n, count(*) FILTER (WHERE t."isSubscriptionCredit")::int AS credito FROM public.transactions t WHERE ${jan} AND upper(${prov})='STRIPE' GROUP BY 1 ORDER BY 2 DESC LIMIT 40`, [STATUS_PAGOS]],
+      precosDePlanoPorGateway: [`SELECT t.amount, left(${prov},16) AS gw, count(*)::int AS n FROM public.transactions t WHERE ${jan} AND t.amount IN (6990,12990,79990,1890,1990,2990,1590) GROUP BY 1,2 ORDER BY 1,3 DESC`, [STATUS_PAGOS]],
+      chavesStripe: [`SELECT k, count(*)::int AS n FROM public.transactions t, jsonb_object_keys(t.metadata::jsonb) k WHERE ${jan} AND upper(${prov})='STRIPE' GROUP BY 1 ORDER BY 2 DESC LIMIT 60`, [STATUS_PAGOS]],
+      citaAssinatura: [`SELECT count(*)::int AS total, count(*) FILTER (WHERE t.metadata::text ~ 'sub_1')::int AS cita_sub, count(*) FILTER (WHERE t.metadata::text ~ 'in_1')::int AS cita_fatura, COALESCE(sum(t.amount) FILTER (WHERE t.metadata::text ~ '(sub|in)_1'),0)::bigint AS centavos_citados, sum(t.amount)::bigint AS centavos FROM public.transactions t WHERE ${jan} AND upper(${prov})='STRIPE'`, [STATUS_PAGOS]],
+      naView: [`SELECT count(*)::int AS pix_auto, count(v."orderId")::int AS na_view FROM (SELECT t."orderId" FROM public.transactions t WHERE t."createdAt" >= timestamp '2026-12-01' AND lower(btrim(t.status))=ANY($1::text[]) AND EXISTS (SELECT 1 FROM public.subscription_checkout_orders o WHERE o.payment_method='pix_auto' AND o.status='paid' AND (t."orderId"=o.order_id::text OR t."orderId"=o.pix_order_id::text OR t.metadata::text LIKE '%'||o.order_id::text||'%'))) x LEFT JOIN public.vw_transactions_paid v ON v."orderId"=x."orderId"`, [STATUS_PAGOS]],
     };
     const out = {};
     try {
