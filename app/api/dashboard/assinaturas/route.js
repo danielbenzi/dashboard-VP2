@@ -391,6 +391,7 @@ const SQL_PIX_PLANOS = `
   SELECT u.id, u.plan_id, u.billing_cycle AS ciclo, p.display_name AS nome,
          md5(COALESCE(u.user_id, u.id::text) || '|' || COALESCE(u.plan_id, '')) AS grupo,
          p.price_cents_monthly AS mensal, p.price_cents_annual AS anual,
+         (COALESCE(u.external_subscription_id, '') ILIKE 'woov%') AS auto,
          extract(epoch FROM u.created_at)::bigint AS criada,
          extract(epoch FROM CASE
            WHEN u.status = 'cancelled' THEN COALESCE(u.cancelled_at, u.updated_at)
@@ -409,9 +410,11 @@ const NOME_MONITOR = {
 };
 const CICLO_PLANO = { monthly: ["Mensal", 1, "month"], quarterly: ["Trimestral", 3, "month"], annual: ["Anual", 1, "year"] };
 
-const comoStripe = ({ id, produto, precoId, centavos, intervalo, cada, criada, fim, cancelada }) => ({
+// auto: Pix Automático, que cobra sozinho todo mês. Sem auto é Pix avulso: a
+// pessoa pagou 2 ou 3 meses de uma vez e só continua se pagar de novo.
+const comoStripe = ({ id, auto, produto, precoId, centavos, intervalo, cada, criada, fim, cancelada }) => ({
   id: `pix:${id}`,
-  meio: "pix",
+  meio: auto ? "pix_auto" : "pix_avulso",
   status: fim != null ? "canceled" : "active",
   created: Number(criada),
   ended_at: fim != null ? Number(fim) : null,
@@ -499,6 +502,7 @@ export function montaPix(monitorBruto, planosBruto) {
     subs.push(
       comoStripe({
         id: r.id,
+        auto: r.modo === "pix_automatic_monthly",
         produto,
         precoId: `pix:${r.prod}:${r.modo}`,
         centavos,
@@ -522,6 +526,7 @@ export function montaPix(monitorBruto, planosBruto) {
     subs.push(
       comoStripe({
         id: r.id,
+        auto: r.auto === true,
         produto,
         precoId: produto,
         centavos,
@@ -557,44 +562,6 @@ async function leAssinaturasPix() {
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
-  // DIAGNÓSTICO TEMPORÁRIO: só nomes de coluna e contagens, nenhum dado de cliente.
-  if (searchParams.get("debug") === "confere") {
-    const { Client } = await import("pg");
-    const client = new Client({
-      connectionString: process.env.DATABASE_URL,
-      ssl: /sslmode=disable/.test(process.env.DATABASE_URL || "") ? false : { rejectUnauthorized: false },
-      statement_timeout: 12000,
-    });
-    await client.connect();
-    const base = `WITH b AS (${SQL_PIX_MONITOR})`;
-    const pg = [STATUS_PAGOS];
-    const pagoDe = `LEFT JOIN LATERAL (SELECT to_jsonb(t) AS j, t.amount FROM public.transactions t WHERE t."orderId"=s.order_id::text AND lower(btrim(t.status))=ANY($1::text[]) ORDER BY t."createdAt" DESC LIMIT 1) x ON true`;
-    const consultas = {
-      colunasTx: [`SELECT string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema='public' AND table_name='transactions'`],
-      // só chaves de gateway/meio de pagamento, valor cortado em 24 caracteres
-      gatewayMonitor: [`${base} SELECT b.modo, (b.fim IS NULL) AS aberta, k, left(COALESCE(x.j->>k, CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN x.j->'metadata'->>k END),24) AS v,
-                  count(*)::int AS n, sum(x.amount)::bigint AS centavos, min(to_timestamp(b.criada))::date AS de, max(to_timestamp(b.criada))::date AS ate
-                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id ${pagoDe}, unnest(ARRAY['provider','gateway','source','psp','paymentMethod','payment_method','method']) k
-                  WHERE COALESCE(x.j->>k, CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN x.j->'metadata'->>k END) IS NOT NULL
-                  GROUP BY 1,2,3,4 ORDER BY 3,1,2,5 DESC`, pg],
-      gatewayPorMes: [`${base} SELECT to_char(to_timestamp(b.criada) AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS mes,
-                  left(COALESCE(x.j->>'provider',x.j->>'gateway',CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN COALESCE(x.j->'metadata'->>'provider',x.j->'metadata'->>'source') END,'?'),24) AS gw, b.modo, count(*)::int AS n, sum(x.amount)::bigint AS centavos
-                  FROM b JOIN public.monitor_subscriptions s ON s.id=b.id ${pagoDe} GROUP BY 1,2,3 ORDER BY 1,2`, pg],
-      pedidosPlanosPix: [`SELECT payment_method, left(regexp_replace(COALESCE(pix_order_id,''),'[0-9].*$',''),16) AS prefixo, k, left(metadata->>k,24) AS v, count(*)::int AS n FROM public.subscription_checkout_orders LEFT JOIN LATERAL unnest(ARRAY['provider','gateway','source','psp']) k ON metadata ? k WHERE status='paid' AND payment_method LIKE 'pix%' GROUP BY 1,2,3,4`],
-      planosNaTx: [`SELECT o.payment_method, left(COALESCE(x.j->>'provider',x.j->>'gateway',CASE WHEN jsonb_typeof(x.j->'metadata')='object' THEN COALESCE(x.j->'metadata'->>'provider',x.j->'metadata'->>'source') END,'sem transacao'),24) AS gw, count(*)::int AS n, sum(o.amount_cents)::bigint AS centavos
-                  FROM public.subscription_checkout_orders o LEFT JOIN LATERAL (SELECT to_jsonb(t) AS j FROM public.transactions t WHERE t."orderId" IN (o.order_id::text, o.pix_order_id::text) AND lower(btrim(t.status))=ANY($1::text[]) LIMIT 1) x ON true
-                  WHERE o.status='paid' AND o.payment_method LIKE 'pix%' GROUP BY 1,2`, pg],
-      gatewayGeral: [`SELECT to_char("createdAt",'YYYY-MM') AS mes, left(COALESCE(to_jsonb(t)->>'provider',to_jsonb(t)->>'gateway',CASE WHEN jsonb_typeof(to_jsonb(t)->'metadata')='object' THEN COALESCE(to_jsonb(t)->'metadata'->>'provider',to_jsonb(t)->'metadata'->>'source') END,'?'),24) AS gw, count(*)::int AS n, sum(amount)::bigint AS centavos
-                  FROM public.transactions t WHERE "createdAt">=now()-interval '7 days' AND lower(btrim(status))=ANY($1::text[]) GROUP BY 1,2 ORDER BY 3 DESC LIMIT 20`, pg],
-    };
-    const out = {};
-    try {
-      for (const [k, [sql, args]] of Object.entries(consultas)) {
-        try { out[k] = (await client.query(sql, args)).rows; } catch (e) { out[k] = { erro: String(e.message).slice(0, 150) }; }
-      }
-    } finally { await client.end().catch(() => {}); }
-    return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } });
-  }
   const hoje = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
   const ate = searchParams.get("to") || hoje;
   let de = searchParams.get("from");
@@ -665,12 +632,16 @@ export async function GET(request) {
     const stripeSubs = subs.itens;
     subs.itens = [...stripeSubs, ...pix.subs];
     const bloco = montaAssinaturas(subs.itens, produtos, de, ate);
-    // Cartão (Stripe) × Pix (Woovi), lado a lado
+    // Cartão × Pix Automático (cobram sozinhos) × Pix avulso (pagou adiantado)
     const resumoMeio = (lista) => {
       const b = montaAssinaturas(lista, produtos, de, ate);
       return { ...b.agora, ...b.movimento };
     };
-    bloco.porMeio = { cartao: resumoMeio(stripeSubs), pix: resumoMeio(pix.subs) };
+    bloco.porMeio = {
+      cartao: resumoMeio(stripeSubs),
+      pixAuto: resumoMeio(pix.subs.filter((s) => s.meio === "pix_auto")),
+      pixAvulso: resumoMeio(pix.subs.filter((s) => s.meio === "pix_avulso")),
+    };
     const caixa = montaCaixa(fats.itens);
     const mensal = montaMensal(subs.itens, produtos, hoje);
 

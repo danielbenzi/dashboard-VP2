@@ -333,7 +333,13 @@ function Conteudo() {
             <Card
               label="Receita recorrente (MRR)"
               value={fmtMoney(a.mrr)}
-              sub="por mês, se nada mudar"
+              sub={
+                d.porMeio
+                  ? `${fmtMoney(d.porMeio.cartao.mrr + d.porMeio.pixAuto.mrr)} cobram sozinhos · ${fmtMoney(
+                      d.porMeio.pixAvulso.mrr
+                    )} são Pix avulso`
+                  : "por mês, se nada mudar"
+              }
               cor="var(--green)"
             />
             <Card label="Ticket mensal" value={fmtMoney(a.ticketMensal)} sub="MRR ÷ ativas" />
@@ -359,8 +365,9 @@ function Conteudo() {
                 </thead>
                 <tbody>
                   {[
-                    ["Cartão (Stripe)", d.porMeio.cartao],
-                    ["Pix (Woovi)", d.porMeio.pix],
+                    ["Cartão (Stripe) · cobra sozinho", d.porMeio.cartao],
+                    ["Pix Automático (Woovi) · cobra sozinho", d.porMeio.pixAuto],
+                    ["Pix avulso · 2 ou 3 meses pagos de uma vez", d.porMeio.pixAvulso],
                   ].map(([rot, x]) => (
                     <tr key={rot}>
                       <td>{rot}</td>
@@ -376,8 +383,10 @@ function Conteudo() {
             </div>
           )}
           <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 10 }}>
-            Soma as assinaturas do Stripe (cartão) e as pagas por Pix na Woovi, que vêm do nosso
-            banco; os planos Pix aparecem com &quot;· Pix&quot; no nome. No cartão, ativas inclui as
+            Soma as assinaturas do Stripe (cartão) e as pagas por Pix, que vêm do nosso banco e
+            aparecem com &quot;· Pix&quot; no nome. Só o Pix Automático é assinatura na Woovi. O
+            Pix avulso é uma cobrança comum que libera 2 ou 3 meses: na Woovi ele aparece entre as
+            cobranças, não entre as assinaturas, e só continua se a pessoa pagar de novo. No cartão, ativas inclui as
             que estão em atraso enquanto o Stripe ainda tenta cobrar. No Pix, uma assinatura conta
             como ativa até o fim do período pago (com 3 dias de folga para a renovação cair) e,
             se não renovar, encerra nessa data; uma renovação que abre um registro novo em até 15
