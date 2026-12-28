@@ -252,7 +252,7 @@ function MesAMes({ mensal }) {
         </div>
         <div className="legend" style={{ display: "block", marginTop: 10, lineHeight: 1.5 }}>
           Desde a primeira assinatura, sem depender do período escolhido acima. Ativas e valor
-          por mês (com o Pix avulso incluído) são a foto do último dia de cada mês; no mês corrente, a de agora. Aqui &quot;ativa&quot;
+          por mês são a foto do último dia de cada mês; no mês corrente, a de agora. Aqui &quot;ativa&quot;
           é toda assinatura ainda não encerrada naquela data.
         </div>
       </div>
@@ -310,9 +310,8 @@ function Conteudo() {
 
   const a = d?.agora;
   const m = d?.movimento;
-  // o que cobra sozinho (cartão + Pix Automático) e o Pix avulso, separados
-  const rec = d?.porMeio?.recorrente;
-  const avulso = d?.porMeio?.pixAvulso;
+  // Pix avulso não é assinatura: fica num bloco próprio, fora dos totais
+  const avulso = d?.avulso;
   const c = d?.caixa;
   const periodo = d ? `${fmtDia(d.periodo.de)} a ${fmtDia(d.periodo.ate)}` : "";
 
@@ -331,15 +330,15 @@ function Conteudo() {
             <Card
               label="Assinaturas ativas"
               value={fmtNum(a.ativas)}
-              sub={`${fmtNum(rec.ativas)} cobram sozinhas (${fmtNum(a.emAtraso)} em atraso) · ${fmtNum(avulso.ativas)} Pix avulso`}
+              sub={`${fmtNum(d.porMeio.cartao.ativas)} no cartão (${fmtNum(a.emAtraso)} em atraso) · ${fmtNum(d.porMeio.pixAuto.ativas)} Pix Automático`}
             />
             <Card
               label="Receita recorrente (MRR)"
-              value={fmtMoney(rec.mrr)}
-              sub={`cartão + Pix Automático · fora ${fmtMoney(avulso.mrr)} por mês de Pix avulso`}
+              value={fmtMoney(a.mrr)}
+              sub="cartão + Pix Automático, por mês"
               cor="var(--green)"
             />
-            <Card label="Ticket mensal" value={fmtMoney(rec.ticketMensal)} sub="MRR ÷ as que cobram sozinhas" />
+            <Card label="Ticket mensal" value={fmtMoney(a.ticketMensal)} sub="MRR ÷ assinaturas ativas" />
             <Card
               label="Cancelamento marcado"
               value={fmtNum(a.aCancelar)}
@@ -362,9 +361,8 @@ function Conteudo() {
                 </thead>
                 <tbody>
                   {[
-                    ["Cartão (Stripe) · cobra sozinho", d.porMeio.cartao],
-                    ["Pix Automático (Woovi) · cobra sozinho", d.porMeio.pixAuto],
-                    ["Pix avulso · 2 ou 3 meses pagos de uma vez", d.porMeio.pixAvulso],
+                    ["Cartão (Stripe)", d.porMeio.cartao],
+                    ["Pix Automático (Woovi)", d.porMeio.pixAuto],
                   ].map(([rot, x]) => (
                     <tr key={rot}>
                       <td>{rot}</td>
@@ -380,16 +378,10 @@ function Conteudo() {
             </div>
           )}
           <div className="legend" style={{ display: "block", lineHeight: 1.5, marginTop: 10 }}>
-            Soma as assinaturas do Stripe (cartão) e as pagas por Pix, que vêm do nosso banco e
-            aparecem com &quot;· Pix&quot; no nome. Só o Pix Automático é assinatura na Woovi. O
-            Pix avulso é uma cobrança comum que libera 2 ou 3 meses: na Woovi ele aparece entre as
-            cobranças, não entre as assinaturas, e só continua se a pessoa pagar de novo. No cartão, ativas inclui as
-            que estão em atraso enquanto o Stripe ainda tenta cobrar. No Pix, uma assinatura conta
-            como ativa até o fim do período pago (com 3 dias de folga para a renovação cair) e,
-            se não renovar, encerra nessa data; uma renovação que abre um registro novo em até 15
-            dias conta como a mesma assinatura. O MRR soma só o que cobra sozinho; o valor
-            por mês das tabelas inclui o Pix avulso e converte cada ciclo (2 meses, trimestral,
-            anual) para o equivalente por mês, pelo preço cheio, sem cupons.
+            Conta só o que cobra sozinho todo mês: cartão no Stripe e Pix Automático na Woovi (com
+            &quot;· Pix&quot; no nome). No cartão, ativas inclui as que estão em atraso enquanto o Stripe
+            ainda tenta cobrar. O MRR usa o preço cheio do plano, sem cupons. O Pix avulso não entra
+            aqui: está num bloco próprio no fim da página.
           </div>
 
           <div className="section-title">
@@ -457,13 +449,13 @@ function Conteudo() {
               <Card
                 label="Novas"
                 value={fmtNum(m.novas)}
-                sub={`${fmtNum(rec.novas)} recorrentes · ${fmtNum(avulso.novas)} Pix avulso`}
+                sub={`${fmtNum(d.porMeio.cartao.novas)} no cartão · ${fmtNum(d.porMeio.pixAuto.novas)} Pix Automático`}
                 cor="var(--green)"
               />
               <Card
                 label="Encerradas"
                 value={fmtNum(m.encerradas)}
-                sub={`${fmtNum(rec.encerradas)} recorrentes · ${fmtNum(avulso.encerradas)} Pix avulso`}
+                sub={`${fmtNum(d.porMeio.cartao.encerradas)} no cartão · ${fmtNum(d.porMeio.pixAuto.encerradas)} Pix Automático`}
                 cor={m.encerradas > 0 ? "var(--red)" : undefined}
               />
               <Card
@@ -473,12 +465,12 @@ function Conteudo() {
                 cor={m.saldo > 0 ? "var(--green)" : m.saldo < 0 ? "var(--red)" : undefined}
               />
               <Card
-                label="Churn (recorrentes)"
-                value={fmtPct(rec.churn)}
+                label="Churn"
+                value={fmtPct(m.churn)}
                 sub={
-                  rec.churn == null
+                  m.churn == null
                     ? "sem assinantes no início do período"
-                    : `${fmtNum(rec.saidasDaBase)} de ${fmtNum(rec.ativasNoInicio)} recorrentes que já assinavam`
+                    : `${fmtNum(m.saidasDaBase)} de ${fmtNum(m.ativasNoInicio)} que já assinavam`
                 }
               />
               <Card
@@ -577,12 +569,63 @@ function Conteudo() {
               </table>
             </div>
             <div className="legend" style={{ display: "block", marginTop: 10 }}>
-              Novas e encerradas são do período {periodo}; ativas e valor por mês são de agora e incluem o
-              Pix avulso.
+              Novas e encerradas são do período {periodo}; ativas e valor por mês são de agora.
             </div>
           </div>
 
           <MesAMes mensal={d.mensal} />
+
+          {avulso && (
+            <>
+              <div className="section-title">
+                <span className="dot" style={{ background: "#c2700a" }} />
+                Pix avulso · não é assinatura
+              </div>
+              <div className="table-card">
+                <div className="table-scroll">
+                  <table className="day-table">
+                    <thead>
+                      <tr>
+                        <th>Produto</th>
+                        <th>Preço</th>
+                        <th>Com acesso agora</th>
+                        <th>Compras novas</th>
+                        <th>Acessos encerrados</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {avulso.planos.map((p) => (
+                        <tr key={p.chave}>
+                          <td style={{ color: "var(--text)" }}>{p.nome}</td>
+                          <td>
+                            {fmtMoney(p.valor)} / {p.ciclo}
+                          </td>
+                          <td>{fmtNum(p.ativas)}</td>
+                          <td>{fmtNum(p.novas)}</td>
+                          <td>{fmtNum(p.encerradas)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <td>Total</td>
+                        <td />
+                        <td>{fmtNum(avulso.ativas)}</td>
+                        <td>{fmtNum(avulso.novas)}</td>
+                        <td>{fmtNum(avulso.encerradas)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                <div className="legend" style={{ display: "block", marginTop: 10, lineHeight: 1.5 }}>
+                  A pessoa pagou 2 ou 3 meses de uma vez e só continua se pagar de novo. Na Woovi aparece
+                  entre as cobranças, não entre as assinaturas, e por isso fica fora dos totais acima.
+                  Compras e encerrados são do período {periodo}; o acesso conta até o fim do período pago,
+                  com 3 dias de folga.
+                </div>
+              </div>
+            </>
+          )}
 
           <div className="section-title">
             <span className="dot" style={{ background: ROXO }} />

@@ -651,20 +651,19 @@ export async function GET(request) {
     for (const [k, v] of pix.produtos) produtos.set(k, v);
     if (pix.semBanco) avisos.push("DATABASE_URL não configurada: as assinaturas Pix ficaram de fora.");
     const stripeSubs = subs.itens;
-    subs.itens = [...stripeSubs, ...pix.subs];
+    // Assinatura é só o que cobra sozinho: cartão (Stripe) e Pix Automático
+    // (Woovi). O Pix avulso é uma compra que libera 2 ou 3 meses: não aparece
+    // como assinatura na Woovi e aqui fica num bloco à parte, fora dos totais.
+    const pixAuto = pix.subs.filter((s) => s.meio === "pix_auto");
+    const pixAvulso = pix.subs.filter((s) => s.meio === "pix_avulso");
+    subs.itens = [...stripeSubs, ...pixAuto];
     const bloco = montaAssinaturas(subs.itens, produtos, de, ate);
-    // Cartão × Pix Automático (cobram sozinhos) × Pix avulso (pagou adiantado)
     const resumoMeio = (lista) => {
       const b = montaAssinaturas(lista, produtos, de, ate);
-      return { ...b.agora, ...b.movimento };
+      return { ...b.agora, ...b.movimento, planos: b.planos };
     };
-    bloco.porMeio = {
-      // o que cobra sozinho: é o MRR de verdade
-      recorrente: resumoMeio([...stripeSubs, ...pix.subs.filter((s) => s.meio === "pix_auto")]),
-      cartao: resumoMeio(stripeSubs),
-      pixAuto: resumoMeio(pix.subs.filter((s) => s.meio === "pix_auto")),
-      pixAvulso: resumoMeio(pix.subs.filter((s) => s.meio === "pix_avulso")),
-    };
+    bloco.porMeio = { cartao: resumoMeio(stripeSubs), pixAuto: resumoMeio(pixAuto) };
+    bloco.avulso = resumoMeio(pixAvulso);
     const reais = (v) => r2(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     const soltas = canceladasSoAqui(stripeSubs, pix.canceladas || []);
     if (soltas.length) {
