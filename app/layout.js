@@ -7,6 +7,8 @@ export const metadata = {
   // Instalado na Tela de Início do iPhone: abre sem a barra do Safari.
   appleWebApp: { capable: true, title: "VP Dashboard", statusBarStyle: "default" },
   formatDetection: { telephone: false },
+  // interno: fora dos buscadores (ver também o cabeçalho em next.config.js)
+  robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false, noimageindex: true } },
 };
 
 export const viewport = {
