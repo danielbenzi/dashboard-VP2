@@ -22,6 +22,11 @@ export function Topo({ ativa }) {
         <img src="/logo-verifica-processo.svg" alt="Verifica Processo" />
         <span>Dashboard</span>
         <Notificacoes />
+        <form method="post" action="/api/entrar" style={{ marginLeft: 8 }}>
+          <button type="submit" name="sair" value="1" className="btn-dia">
+            sair
+          </button>
+        </form>
       </div>
       <nav className="abas">
         {ABAS.map((a) =>
